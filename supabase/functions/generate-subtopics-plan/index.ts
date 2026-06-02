@@ -5,7 +5,7 @@
 // On insère N rows dans la table `subtopics` (status=pending).
 //
 // Quotas :
-//   - max 5000 phrases par projet (somme des target_count existants + nouveaux)
+//   - max 20000 phrases par projet (somme des target_count existants + nouveaux)
 //   - rate limit : 5 plans / utilisateur / heure (évite l'abus de tokens Gemini)
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -41,6 +41,14 @@ async function callGeminiPlan(
   language: string,
   totalCount: number,
 ): Promise<GeminiSubtopic[]> {
+  // Le nombre de sous-thèmes doit pouvoir absorber la quantité demandée :
+  // chaque sous-thème étant plafonné à SUBTOPIC_MAX_PHRASES, il faut au moins
+  // ceil(total / max) sous-thèmes. On donne une fourchette confortable autour
+  // de cette borne pour laisser Gemini équilibrer (sujets larges = plus gros).
+  const minSubtopics = Math.max(5, Math.ceil(totalCount / SUBTOPIC_MAX_PHRASES));
+  // Borne haute : au moins minSubtopics, plafonnée pour rester gérable.
+  const maxSubtopics = Math.min(60, Math.max(minSubtopics + 5, Math.ceil(totalCount / SUBTOPIC_MIN_PHRASES)));
+
   const prompt = `Tu es un expert en linguistique africaine spécialisé dans la création de datasets vocaux pour ${language}.
 
 Thème du dataset : "${theme}"
@@ -52,9 +60,9 @@ Découpe ce thème en sous-thèmes pertinents et équilibrés pour la collecte v
 - Être nommé clairement en français
 
 Règles strictes :
-- Génère entre 5 et 15 sous-thèmes
+- Génère entre ${minSubtopics} et ${maxSubtopics} sous-thèmes
 - La somme des target_count doit égaler EXACTEMENT ${totalCount}
-- Chaque sous-thème : minimum 50 phrases, maximum 500
+- Chaque sous-thème : minimum ${SUBTOPIC_MIN_PHRASES} phrases, maximum ${SUBTOPIC_MAX_PHRASES}
 - Description en 1 phrase concise (15-25 mots)
 
 Réponds UNIQUEMENT avec un JSON valide, sans markdown, sans texte avant/après :
@@ -91,6 +99,60 @@ Réponds UNIQUEMENT avec un JSON valide, sans markdown, sans texte avant/après 
   }
 
   return validated;
+}
+
+/**
+ * Réconcilie la somme des target_count avec la cible demandée.
+ *
+ * Gemini respecte rarement « somme = EXACTEMENT N » quand N est grand (ex. 20000),
+ * et chaque count est clampé à [MIN, MAX]. On ajuste donc proportionnellement
+ * pour coller à la cible sans jamais sortir des bornes par sous-thème ni dépasser
+ * la cible globale (un dépassement ferait échouer la validation plus tard).
+ *
+ * Capacité max = nb_sous-thèmes × MAX. Si la cible la dépasse, on ne peut pas
+ * tout placer : on remplit au maximum (le client verra total_planned < cible).
+ */
+function reconcilePlan(subtopics: GeminiSubtopic[], target: number): GeminiSubtopic[] {
+  if (subtopics.length === 0) return subtopics;
+
+  const minSum = subtopics.length * SUBTOPIC_MIN_PHRASES;
+  const maxSum = subtopics.length * SUBTOPIC_MAX_PHRASES;
+  // Cible atteignable compte tenu des bornes (jamais sous le plancher cumulé).
+  const goal = Math.max(minSum, Math.min(target, maxSum));
+
+  // 1. Mise à l'échelle proportionnelle puis clamp par sous-thème.
+  const currentSum = subtopics.reduce((s, x) => s + x.target_count, 0) || 1;
+  const factor = goal / currentSum;
+  const scaled = subtopics.map((s) => ({
+    ...s,
+    target_count: Math.max(
+      SUBTOPIC_MIN_PHRASES,
+      Math.min(SUBTOPIC_MAX_PHRASES, Math.round(s.target_count * factor)),
+    ),
+  }));
+
+  // 2. Correction du reliquat (dû aux arrondis et aux clamps) par incréments
+  //    de 1, en ne touchant qu'aux sous-thèmes qui ont encore de la marge.
+  let diff = goal - scaled.reduce((s, x) => s + x.target_count, 0);
+  let guard = scaled.length * (SUBTOPIC_MAX_PHRASES - SUBTOPIC_MIN_PHRASES) + 1;
+  while (diff !== 0 && guard-- > 0) {
+    let moved = false;
+    for (const s of scaled) {
+      if (diff === 0) break;
+      if (diff > 0 && s.target_count < SUBTOPIC_MAX_PHRASES) {
+        s.target_count++;
+        diff--;
+        moved = true;
+      } else if (diff < 0 && s.target_count > SUBTOPIC_MIN_PHRASES) {
+        s.target_count--;
+        diff++;
+        moved = true;
+      }
+    }
+    if (!moved) break; // plus aucune marge nulle part
+  }
+
+  return scaled;
 }
 
 Deno.serve(async (req) => {
@@ -221,6 +283,10 @@ Deno.serve(async (req) => {
     let subtopics: GeminiSubtopic[];
     try {
       subtopics = await callGeminiPlan(apiKey, theme, language, totalCount);
+      // Gemini équilibre mal sur les gros volumes : on recale la somme sur la
+      // cible (sans dépasser le quota restant disponible sur le projet).
+      const room = PROJECT_PHRASE_QUOTA - existingTotal;
+      subtopics = reconcilePlan(subtopics, Math.min(totalCount, room));
     } catch (e) {
       const msg = (e as Error).message;
       console.error("callGeminiPlan failed:", msg);

@@ -40,7 +40,7 @@ export function ProjectPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { project, phrases, sessions, recordings, exports, loading, error, refetch } = useProject(id)
+  const { project, phrases, sessions, recordings, exports, coverage, loading, error, refetch, refetchCoverage } = useProject(id)
   // Hisser useSubtopics ici plutôt que dans 2 enfants (panel + bandeau) :
   // évite double fetch + double channel Realtime sur la même donnée.
   const { subtopics, loading: subtopicsLoading, refetch: refetchSubtopics } = useSubtopics(id)
@@ -71,7 +71,7 @@ export function ProjectPage() {
 
   useRealtimeRecordings({
     projectId: id,
-    onInsert: useCallback(() => refetch(), [refetch]),
+    onInsert: useCallback(() => { void refetch(); void refetchCoverage() }, [refetch, refetchCoverage]),
     onUpdate: handleRecordingUpdate,
   })
 
@@ -123,14 +123,18 @@ export function ProjectPage() {
     )
   }
 
-  const totalPhrases = phrases.length
+  // Couverture : on privilégie l'agrégat serveur (project_coverage), précis même
+  // à 20 000 phrases ; fallback sur le calcul local tant qu'il n'est pas chargé.
+  const totalPhrases = coverage?.total ?? phrases.length
   const totalRecordings = recordings.length
   const validRecordings = recordings.filter((r) => r.is_valid === true).length
   const activeSessions = sessions.filter((s) => s.status === 'active' || s.status === 'pending').length
-  const coveredPhraseIds = new Set(
+  const coveredPhrases = coverage?.valid ?? new Set(
     recordings.filter((r) => r.is_valid === true).map((r) => r.phrase_id),
-  )
-  const coveredPhrases = coveredPhraseIds.size
+  ).size
+  // Phrases ayant au moins un enregistrement (validé ou en cours de QC).
+  const recordedPhrases = coverage?.covered ?? new Set(recordings.map((r) => r.phrase_id)).size
+  const activeClaims = coverage?.activeClaims ?? 0
   const progressPct = totalPhrases > 0 ? Math.round((coveredPhrases / totalPhrases) * 100) : 0
 
   const statusCfg = statusIconMap[project.status]
@@ -258,11 +262,19 @@ export function ProjectPage() {
         <div className="mt-5 flex items-center gap-6 flex-wrap">
           <Stat label="phrases" value={String(totalPhrases)} />
           <StatSep />
+          <Stat
+            label="couverture"
+            value={`${recordedPhrases.toLocaleString('fr-FR')} / ${totalPhrases.toLocaleString('fr-FR')}`}
+          />
+          <StatSep />
           <Stat label="enregistrements" value={String(totalRecordings)} />
           <StatSep />
           <Stat label="validés" value={String(validRecordings)} color="var(--t-success)" />
           <StatSep />
-          <Stat label="sessions actives" value={String(activeSessions)} />
+          <Stat
+            label="sessions actives"
+            value={activeClaims > 0 ? `${activeSessions} · ${activeClaims} en cours` : String(activeSessions)}
+          />
           <StatSep />
           <div className="flex items-center gap-2.5">
             <div className="w-[140px] h-[3px] bg-[rgba(255,255,255,0.06)] rounded-full overflow-hidden">

@@ -4,7 +4,7 @@
 // Garde les 2 fichiers en phase. Les migrations SQL ont aussi leurs propres
 // hardcodes (045, 049, 050) — un changement de quota = update aux 3 endroits.
 
-export const PROJECT_PHRASE_QUOTA = 5000;
+export const PROJECT_PHRASE_QUOTA = 20000;
 export const AI_PLAN_MIN_TOTAL = 100;
 export const AI_PLAN_MAX_TOTAL = PROJECT_PHRASE_QUOTA;
 

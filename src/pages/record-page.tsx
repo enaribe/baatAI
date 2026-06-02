@@ -36,7 +36,19 @@ interface SessionData {
   }
   phrases: Phrase[]
   recorded_phrase_ids: string[]
+  queue_exhausted?: boolean
   upload_url: string
+}
+
+/**
+ * Fusionne les phrases déjà connues avec un nouveau paquet réservé (file
+ * dynamique). Déduplique par id et garde l'ordre par position. Append-only :
+ * on ne retire jamais une phrase déjà affichée.
+ */
+function mergeQueue(prev: Phrase[], incoming: Phrase[]): Phrase[] {
+  const byId = new Map(prev.map((p) => [p.id, p]))
+  for (const p of incoming) if (!byId.has(p.id)) byId.set(p.id, p)
+  return [...byId.values()].sort((a, b) => a.position - b.position)
 }
 
 export function RecordPage() {
@@ -54,6 +66,8 @@ export function RecordPage() {
   // pour ne pas re-afficher à chaque rechargement de la page record.
   const [showTips, setShowTips] = useState(false)
   const [currentIndex, setCurrentIndex] = useState(0)
+  const [phrases, setPhrases] = useState<Phrase[]>([])
+  const [queueExhausted, setQueueExhausted] = useState(false)
   const [phraseStatuses, setPhraseStatuses] = useState<Record<string, PhraseStatus>>({})
   const [uploadProgress, setUploadProgress] = useState(0)
   const [isUploading, setIsUploading] = useState(false)
@@ -94,10 +108,18 @@ export function RecordPage() {
           }
         }
         setPhraseStatuses(statuses)
+        setPhrases([...data.phrases].sort((a, b) => a.position - b.position))
+        setQueueExhausted(data.queue_exhausted ?? false)
 
-        const firstUnrecorded = data.phrases.findIndex((p) => !data.recorded_phrase_ids.includes(p.id))
-        setCurrentIndex(firstUnrecorded >= 0 ? firstUnrecorded : 0)
-        setView('record')
+        const sorted = [...data.phrases].sort((a, b) => a.position - b.position)
+        const firstUnrecorded = sorted.findIndex((p) => !data.recorded_phrase_ids.includes(p.id))
+        // File vide d'emblée + tout enregistré → écran de fin direct.
+        if (data.queue_exhausted && firstUnrecorded < 0) {
+          setView('done')
+        } else {
+          setCurrentIndex(firstUnrecorded >= 0 ? firstUnrecorded : 0)
+          setView('record')
+        }
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Erreur de chargement')
         setView('error')
@@ -150,7 +172,6 @@ export function RecordPage() {
     return () => { if (pollIntervalRef.current) clearInterval(pollIntervalRef.current) }
   }, [token, supabaseUrl, supabaseAnonKey])
 
-  const phrases = useMemo(() => sessionData?.phrases ?? [], [sessionData])
   const totalPhrases = phrases.length
   const totalRecorded = useMemo(
     () => Object.values(phraseStatuses).filter((s) => s.recorded).length,
@@ -213,9 +234,29 @@ export function RecordPage() {
         body: JSON.stringify({ session_token: token, phrase_id: currentPhrase.id, storage_path: storagePath }),
       })
       const json = await res.json()
+
+      // 409 : la phrase a été reprise par un autre locuteur (claim expiré pendant
+      // un long upload). On la retire de la file et on passe à la suivante.
+      if (res.status === 409 || json.error === 'phrase_already_recorded') {
+        const takenId = currentPhrase.id
+        setPhrases((prev) => prev.filter((p) => p.id !== takenId))
+        setUploadError('Cette phrase vient d\'être enregistrée par un autre locuteur. On passe à la suivante.')
+        return
+      }
       if (!res.ok || json.error) throw new Error(json.error || 'Erreur lors de la soumission')
 
       const recordingId = json.data?.recording_id as string | undefined
+      const isRedo = Boolean(json.data?.is_redo)
+      const exhausted = Boolean(json.data?.queue_exhausted)
+      // La RPC renvoie phrase_position (position est un mot réservé SQL) → normalise.
+      const queue = ((json.data?.queue ?? []) as Array<{
+        id: string; project_id: string; phrase_position: number
+        content: string; normalized_content: string | null
+      }>).map((p) => ({
+        id: p.id, project_id: p.project_id, position: p.phrase_position,
+        content: p.content, normalized_content: p.normalized_content,
+      } as Phrase))
+
       setPhraseStatuses((prev) => ({
         ...prev,
         [currentPhrase.id]: {
@@ -230,13 +271,43 @@ export function RecordPage() {
         ]
       }
 
-      const newTotalRecorded = totalRecorded + 1
-      if (newTotalRecorded >= totalPhrases) { setView('done'); return }
+      // Réalimente la file avec le paquet renvoyé par submit-recording (1 round-trip).
+      setQueueExhausted(exhausted)
+      let mergedPhrases = phrases
+      if (queue.length > 0) {
+        // Initialise le statut des nouvelles phrases sans écraser l'existant.
+        setPhraseStatuses((prev) => {
+          const next = { ...prev }
+          for (const p of queue) {
+            if (!next[p.id]) {
+              next[p.id] = { recorded: false, recordingId: null, qcStatus: null, isValid: null, reasons: [] }
+            }
+          }
+          return next
+        })
+        mergedPhrases = mergeQueue(phrases, queue)
+        setPhrases(mergedPhrases)
+      }
 
-      const nextIdx = phrases.findIndex(
-        (p, i) => i > currentIndex && !phraseStatuses[p.id]?.recorded && p.id !== currentPhrase.id,
+      // Sur un redo, on reste sur place (le compteur ne bouge pas). Sinon on
+      // cherche la prochaine phrase non enregistrée.
+      const recordedNow = new Set(
+        Object.entries(phraseStatuses)
+          .filter(([, s]) => s.recorded)
+          .map(([id]) => id),
       )
-      setCurrentIndex(nextIdx >= 0 ? nextIdx : currentIndex + 1 < totalPhrases ? currentIndex + 1 : currentIndex)
+      recordedNow.add(currentPhrase.id)
+
+      const remaining = mergedPhrases.filter((p) => !recordedNow.has(p.id))
+      // File épuisée côté serveur ET plus rien à faire localement → terminé.
+      if (exhausted && remaining.length === 0) { setView('done'); return }
+      if (isRedo) return
+
+      const nextPhrase = mergedPhrases.find((p, i) => i > currentIndex && !recordedNow.has(p.id))
+        ?? remaining[0]
+      if (nextPhrase) {
+        setCurrentIndex(mergedPhrases.findIndex((p) => p.id === nextPhrase.id))
+      }
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Erreur d'envoi")
     } finally {
@@ -245,7 +316,7 @@ export function RecordPage() {
   }, [
     currentPhrase, sessionData, recorder, token,
     supabaseUrl, supabaseAnonKey, phrases, currentIndex,
-    totalRecorded, totalPhrases, phraseStatuses,
+    phraseStatuses,
   ])
 
   useEffect(() => {
@@ -328,10 +399,14 @@ export function RecordPage() {
           className="text-[28px] text-[#f7f8f8] m-0 text-center"
           style={{ ...sans, fontWeight: 510, letterSpacing: '-0.5px' }}
         >
-          Session terminée
+          {queueExhausted ? 'Tout est enregistré' : 'Session terminée'}
         </h1>
         <p className="text-[14px] text-[#8a8f98] mt-2 text-center" style={sans}>
-          <span className="text-[#f7f8f8]" style={{ fontWeight: 510 }}>{totalPhrases} phrases</span> enregistrées. Merci.
+          {queueExhausted ? (
+            <>Toutes les phrases disponibles ont été enregistrées. Merci !</>
+          ) : (
+            <><span className="text-[#f7f8f8]" style={{ fontWeight: 510 }}>{totalRecorded} phrases</span> enregistrées. Merci.</>
+          )}
         </p>
 
         {rejectedPhrases.length > 0 && (

@@ -651,7 +651,7 @@ export function NewProjectPage() {
                     onClick={() => setPhrasesSource('ai')}
                     icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}
                     title="À partir d'un thème"
-                    desc={`Décrivez un thème, on génère jusqu'à ${AI_MAX} phrases en ${languageLabel}`}
+                    desc={`Décrivez un thème, on génère jusqu'à ${AI_MAX.toLocaleString('fr-FR')} phrases en ${languageLabel}`}
                   />
                   <SourceCard
                     active={false}

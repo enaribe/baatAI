@@ -102,35 +102,58 @@ Deno.serve(async (req) => {
       );
     }
 
-    // 3. Check for existing recording (same session + phrase) → delete it to allow redo
+    // 3. Détecter un redo : la phrase a-t-elle déjà un recording dans ce projet
+    //    appartenant à CETTE session ? (la contrainte UNIQUE(project_id, phrase_id)
+    //    garantit qu'il y a au plus une ligne par phrase au global).
     const { data: existing } = await supabase
       .from("recordings")
-      .select("id")
-      .eq("session_id", session.id)
+      .select("id, session_id")
+      .eq("project_id", session.project_id)
       .eq("phrase_id", phrase_id)
       .maybeSingle();
 
-    let isRedo = false;
-    if (existing) {
-      // Delete the old recording to allow re-recording
-      await supabase.from("recordings").delete().eq("id", existing.id);
-      isRedo = true;
+    // Si la phrase est déjà enregistrée par une AUTRE session, son claim a été
+    // repris (1 voix/phrase) : on refuse proprement pour que le client retire
+    // la phrase de sa file et passe à la suivante.
+    if (existing && existing.session_id !== session.id) {
+      return new Response(
+        JSON.stringify({ error: "phrase_already_recorded" }),
+        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
     }
 
-    // 4. Insert recording (via service_role, bypasses RLS)
+    const isRedo = Boolean(existing);
+
+    // 4. Upsert atomique du recording (via service_role, bypasse RLS).
+    //    Un redo (même project_id + phrase_id) écrase le précédent et réinitialise
+    //    le statut QC. Élimine la fenêtre de course du DELETE-then-INSERT.
     const { data: recording, error: insertError } = await supabase
       .from("recordings")
-      .insert({
-        session_id: session.id,
-        project_id: session.project_id,
-        phrase_id: phrase_id,
-        raw_storage_path: storage_path,
-      })
+      .upsert(
+        {
+          session_id: session.id,
+          project_id: session.project_id,
+          phrase_id: phrase_id,
+          raw_storage_path: storage_path,
+          processed_storage_path: null,
+          processing_status: "pending",
+          is_valid: null,
+          processed_at: null,
+        },
+        { onConflict: "project_id,phrase_id" },
+      )
       .select("id")
       .single();
 
     if (insertError) {
-      console.error("Insert recording error:", insertError);
+      // Course rare : une autre session a inséré entre notre SELECT et l'upsert.
+      if ((insertError as { code?: string }).code === "23505") {
+        return new Response(
+          JSON.stringify({ error: "phrase_already_recorded" }),
+          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+      console.error("Upsert recording error:", insertError);
       return new Response(
         JSON.stringify({ error: "Erreur lors de l'enregistrement" }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
@@ -138,21 +161,36 @@ Deno.serve(async (req) => {
     }
 
     // 5. Update session total_recorded count (only increment if not a redo)
+    const newTotal = isRedo ? session.total_recorded : session.total_recorded + 1;
     if (!isRedo) {
       await supabase
         .from("recording_sessions")
-        .update({ total_recorded: session.total_recorded + 1 })
+        .update({ total_recorded: newTotal })
         .eq("id", session.id);
     }
 
-    // 6. Check if all phrases are recorded → mark session completed
-    const { count: totalPhrases } = await supabase
-      .from("phrases")
-      .select("id", { count: "exact", head: true })
-      .eq("project_id", session.project_id);
+    // 6. Libérer le claim de la phrase enregistrée, puis réalimenter la file
+    //    (réserve les prochaines phrases pour garder ~20 d'avance).
+    await supabase.rpc("release_phrase_claim", {
+      p_session_id: session.id,
+      p_phrase_id: phrase_id,
+    });
 
-    const newTotal = isRedo ? session.total_recorded : session.total_recorded + 1;
-    if (totalPhrases && newTotal >= totalPhrases) {
+    const { data: queueRows, error: claimErr } = await supabase.rpc("claim_next_phrases", {
+      p_session_id: session.id,
+      p_batch_size: 20,
+    });
+    if (claimErr) {
+      // Non bloquant : l'enregistrement est déjà sauvegardé. Le client pourra
+      // recharger sa file au prochain appel. On loggue pour diagnostic.
+      console.error("claim_next_phrases (refill) error:", claimErr);
+    }
+
+    const queue = (queueRows ?? []) as Array<{ id: string }>;
+    // La file est épuisée pour cette session quand plus aucune phrase n'est
+    // réservée → on marque la session terminée.
+    const queueExhausted = queue.length === 0;
+    if (queueExhausted) {
       await supabase
         .from("recording_sessions")
         .update({ status: "completed" })
@@ -165,6 +203,8 @@ Deno.serve(async (req) => {
           recording_id: recording.id,
           total_recorded: newTotal,
           is_redo: isRedo,
+          queue,
+          queue_exhausted: queueExhausted,
         },
       }),
       { status: 201, headers: { ...corsHeaders, "Content-Type": "application/json" } },

@@ -7,7 +7,7 @@
 // migrations SQL qui hardcodent ces limites (045, 049, 050).
 
 /** Nombre max de phrases planifiables par projet (somme des target_count). */
-export const PROJECT_PHRASE_QUOTA = 5000
+export const PROJECT_PHRASE_QUOTA = 20000
 
 /** Nombre min de phrases pour une génération depuis un thème. */
 export const AI_PLAN_MIN_TOTAL = 100
@@ -16,7 +16,7 @@ export const AI_PLAN_MIN_TOTAL = 100
 export const AI_PLAN_MAX_TOTAL = PROJECT_PHRASE_QUOTA
 
 /** Presets affichés sur la sélection de quantité. */
-export const AI_PLAN_PRESETS = [500, 1000, 2000, 5000] as const
+export const AI_PLAN_PRESETS = [1000, 5000, 10000, 20000] as const
 
 /** Bornes par sous-thème individuel (manuel ou IA). */
 export const SUBTOPIC_MIN_PHRASES = 50
