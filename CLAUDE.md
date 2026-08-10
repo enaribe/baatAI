@@ -1,104 +1,264 @@
 # Daandé
 
-Plateforme SaaS de création de datasets vocaux pour langues africaines (Wolof, Pulaar, Sereer, Bambara). Les entreprises et chercheurs uploadent des phrases, des locuteurs les lisent phrase par phrase depuis leur téléphone, la plateforme vérifie la qualité et exporte des datasets prêts pour l'entraînement de modèles ASR/TTS.
+Plateforme SaaS de création de datasets vocaux pour langues africaines (Wolof, Pulaar, Sereer, Bambara). Les clients (entreprises, chercheurs) créent des projets et fournissent des phrases — uploadées, importées-traduites, ou générées par IA. Des locuteurs rémunérés les lisent phrase par phrase depuis leur téléphone. La plateforme vérifie la qualité audio, fait valider par les pairs, et exporte des datasets prêts pour l'entraînement de modèles ASR/TTS.
+
+**La plateforme est en accès beta contrôlé** : l'inscription passe par une demande d'accès validée par un admin, ou par une whitelist d'emails.
 
 ## Stack
-- React 19, Vite, TypeScript strict
-- TailwindCSS v4 (étendu avec des tokens custom)
-- Supabase (auth, PostgreSQL, Storage S3, Edge Functions, Database Webhooks)
+- React 19, Vite 8, TypeScript strict
+- TailwindCSS v4 (tokens custom dans `src/styles/design-tokens.css`)
+- Supabase (auth, PostgreSQL, Storage S3, Edge Functions Deno, Database Webhooks, Realtime)
 - tus-js-client pour les uploads resumable
-- React Router v7
-- Google Fonts : Plus Jakarta Sans (titres) + Inter (body)
+- React Router v7 (lazy-loading par route)
+- lucide-react pour les icônes
+- Google Gemini (`gemini-flash-latest`) pour la génération de phrases et la traduction
+- Déploiement : Vercel (front) + Supabase (backend) + Railway (serveur Python QC)
 
 ## Commands
 - `npm run dev` : Serveur de dev (port 5173)
-- `npm run build` : Build production — lancer après chaque implémentation
+- `npm run build` : Build production (`tsc -b && vite build`) — **lancer après chaque implémentation**
 - `npm run lint` : ESLint
+- `npm test` : Suite Vitest — **lancer après toute modification des quotas, du wallet ou du parsing**
+- `npm run test:watch` : Tests en mode watch
 - `npx supabase db push` : Appliquer les migrations
+- `npx supabase functions deploy <nom>` : Déployer une Edge Function
 - `npx supabase functions serve` : Edge Functions en local
 
+## Les trois espaces produit
+
+Le produit se divise en trois espaces distincts, chacun avec son layout, ses routes et son rôle :
+
+| Espace | Rôle | Layout | Préfixe de route |
+|---|---|---|---|
+| **Client** | Crée des projets, fournit les phrases, recrute des locuteurs, exporte les datasets | `AppLayout` | `/dashboard`, `/project/*`, `/speakers/*` |
+| **Locuteur** | Enregistre des phrases, valide celles des pairs, gère son wallet et ses retraits | `SpeakerLayout` | `/speaker/*` |
+| **Admin** | Gère les accès beta, les utilisateurs, les retraits, les feedbacks | `AdminLayout` | `/admin/*` |
+
+Le rôle vit dans `profiles.role` (`client` / `speaker` / `admin`). `ProtectedRoute` filtre par `allowedRoles`.
+
 ## Architecture
+
 ```
 src/
 ├── components/
-│   ├── ui/            # Composants UI réutilisables (Button, Input, Card, Badge, ProgressBar, AudioPlayer)
-│   ├── layout/        # AppLayout (sidebar+content), PublicLayout (centré)
-│   └── [métier]       # ProjectCard, PhraseDisplay, RecordButton, RecordingRow...
-├── pages/             # 1 fichier par route (login-page, dashboard-page, project-page, record-page...)
-├── hooks/             # useAuth, useProjects, useProject, useRecorder, useRealtimeRecordings, useExports
+│   ├── ui/            # Génériques réutilisables, ZÉRO logique métier
+│   │                  # button, input, card, badge, select, textarea, field, stepper,
+│   │                  # progress-bar, skeleton, toast, confirm-modal, audio-player,
+│   │                  # waveform, static-waveform, logo, theme-toggle
+│   ├── layout/        # app-layout (client), speaker-layout, admin-layout, public-layout
+│   ├── recruitment/   # Recrutement de locuteurs : discover-tab, sent-tab, team-tab,
+│   │                  # invite-drawer, speaker-match-card, match-disk, bulk-action-bar
+│   └── [métier]       # subtopics-panel, phrase-list, drafts-table, export-panel,
+│                      # recording-list, project-card, stat-card, voice-sample-section...
+├── pages/             # 1 fichier par route, kebab-case
+│   └── admin/         # Pages admin regroupées
+├── hooks/             # 34 hooks custom (voir section Hooks)
 ├── lib/
-│   ├── supabase.ts    # Client Supabase singleton
-│   ├── upload.ts      # Upload TUS resumable
-│   └── text-parser.ts # Parse fichier texte en phrases
+│   ├── supabase.ts    # Client Supabase singleton (NON typé — voir Types)
+│   ├── upload.ts      # Upload TUS resumable (chunkSize 6MB)
+│   ├── text-parser.ts # Parse fichier texte en phrases
+│   ├── quotas.ts      # Limites génération IA (DUPLIQUÉ — voir Quotas)
+│   ├── languages.ts   # Langues supportées (ISO 639-3)
+│   ├── auth-errors.ts # Traduction FR des erreurs Supabase Auth
+│   └── qc-translations.ts # Traduction FR des rejection_reasons du serveur Python
 ├── types/
-│   └── database.ts    # Types TS miroir du schéma SQL
+│   ├── database.ts           # Types métier écrits à la main (union types stricts)
+│   └── supabase-generated.ts # Types générés par la CLI Supabase
 ├── contexts/
-│   └── auth-context.tsx
+│   ├── auth-context.tsx
+│   └── toast-context.tsx
 └── styles/
-    ├── design-tokens.css  # Variables CSS couleurs, spacing, radius
-    └── animations.css     # Keyframes réutilisables
+    ├── design-tokens.css
+    └── animations.css
+
 supabase/
-├── migrations/        # SQL numérotées (001_initial.sql, 002_rls.sql, 003_storage.sql)
-└── functions/         # get-session/, submit-recording/
+├── migrations/        # 56 migrations SQL numérotées, append-only
+└── functions/
+    ├── _shared/       # Helpers partagés — TOUJOURS regarder ici avant d'écrire du neuf
+    │   ├── admin-check.ts   # requireAdmin(req) — validation JWT + rôle
+    │   ├── cors.ts          # buildCorsHeaders, handlePreflight
+    │   ├── email.ts         # Envoi d'emails transactionnels
+    │   ├── gemini.ts        # callGeminiJSON, callWithRetry, runWithConcurrency
+    │   ├── quotas.ts        # Copie Deno de lib/quotas.ts
+    │   ├── rate-limit-db.ts # Rate limiting persisté en base
+    │   └── rate-limit.ts    # Rate limiting en mémoire
+    └── [23 fonctions]/
 ```
 
 ## Conventions code
 - Named exports uniquement, jamais de default export
 - Fichiers en kebab-case, composants en PascalCase
-- Tailwind uniquement pour le style, CSS custom autorisé uniquement pour les animations complexes et gradients
-- Types TypeScript stricts, jamais de `any`
-- Chaque composant dans son propre fichier
+- Tailwind uniquement pour le style, CSS custom réservé aux animations complexes et gradients
+- Types TypeScript stricts, **jamais de `any`** (le codebase en compte actuellement zéro — garder ainsi)
+- **Jamais de `console.log`** en production (zéro actuellement). `console.error` autorisé dans les Edge Functions
+- Chaque composant dans son propre fichier, props typées par une `interface` (pas de `type` inline)
 - Hooks custom préfixés par `use`
-- Erreurs gérées explicitement (try/catch), jamais silencieuses
-- Les secrets sont dans .env, JAMAIS dans le code
+- Erreurs gérées explicitement (try/catch), jamais silencieuses. Seule exception tolérée : accès `localStorage`
+- Les secrets sont dans `.env`, JAMAIS dans le code
 - Git commits en français : "feat: ajout page dashboard", "fix: correction upload"
+- Textes UI en français, y compris les messages d'erreur renvoyés par les Edge Functions
 
-## Supabase
-- Le client est un singleton dans src/lib/supabase.ts
-- RLS est activé sur TOUTES les tables
-- Le service_role key n'est JAMAIS côté client
-- Les locuteurs accèdent via un token anonyme, PAS via auth Supabase
-- Les INSERT recordings des locuteurs passent par une Edge Function qui utilise le service_role
-- La communication avec le serveur Python passe par Database Webhooks, jamais en direct depuis le frontend
-- Les uploads audio utilisent le protocole TUS (resumable) avec chunkSize 6MB
+## Base de données — 21 tables
 
-## Base de données — Tables
+### Cœur métier
+**profiles** : id (FK auth.users), full_name, organization, role (client/speaker/admin), status (active/suspended/revoked). Trigger auto-création à l'inscription (`handle_new_user`, migration 026).
 
-**profiles** : id (FK auth.users), full_name, organization, role (client/admin). Trigger auto-création à l'inscription.
+**projects** : id, owner_id, name, description, target_language (ISO 639-3), language_label, usage_type (asr/tts/both), status (draft/active/processing/completed/archived), settings (JSONB).
 
-**projects** : id, owner_id (FK profiles), name, description, target_language (ISO 639-3), language_label, usage_type (asr/tts/both), status (draft/active/processing/completed/archived), settings (JSONB).
+**phrases** : id, project_id, subtopic_id (nullable, lien vers le sous-thème d'origine), position, content, normalized_content. UNIQUE(project_id, position).
 
-**phrases** : id, project_id, position (INT, ordonné), content (la phrase), normalized_content. UNIQUE(project_id, position).
+**recording_sessions** : id, project_id, speaker_id (nullable), token (UNIQUE, 32 bytes hex), speaker_name, speaker_metadata (JSONB), status, total_recorded, expires_at (+30j).
 
-**recording_sessions** : id, project_id, token (UNIQUE, auto-généré 32 bytes hex), speaker_name, speaker_metadata (JSONB: age, gender, dialect, city), status, total_recorded, expires_at (default +30 jours).
+**recordings** : id, session_id, project_id, phrase_id, raw_storage_path, processed_storage_path, duration_seconds, file_size_bytes, processing_status (pending/processing/completed/failed), is_valid, snr_db, clipping_pct, silence_ratio, dnsmos (016), métriques d'énergie (015), rejection_reasons (TEXT[]), qc_profile_used.
 
-**recordings** : id, session_id, project_id, phrase_id, raw_storage_path, processed_storage_path, duration_seconds, file_size_bytes, processing_status (pending/processing/completed/failed), is_valid, snr_db, clipping_pct, silence_ratio, rejection_reasons (TEXT[]), qc_profile_used (asr/tts).
+**phrase_claims** : réservation d'une phrase par un locuteur pour éviter que deux locuteurs enregistrent la même (file d'attente dynamique, migration 057).
 
 **exports** : id, project_id, format (ljspeech/huggingface/csv_wav), storage_path, total_segments, total_duration_seconds, file_size_bytes, filters_applied (JSONB), status (pending/generating/ready/failed).
 
+### Génération de phrases par IA
+**subtopics** : id, project_id, position, title, description, target_count (1–1000), source (ai/manual/imported), status (pending/generating/generated/validated/failed), generated_count, failed_reason, generated_at, validated_at.
+
+**phrase_drafts** : id, subtopic_id, project_id, position, content, edited (bool). Brouillons éditables avant validation → promus en `phrases`. UNIQUE(subtopic_id, position) (migration 053).
+
+### Comptes locuteurs
+**speaker_profiles** : id (FK profiles), phone, avatar_url, bio, date_of_birth, gender, city, country (défaut 'SN'), languages (TEXT[]), dialects (JSONB), reliability_score, total_recordings, total_validated, total_duration_seconds, is_certified, certified_at/by, **wallet_balance_fcfa, total_earned_fcfa, total_withdrawn_fcfa**, sample_storage_path / sample_duration_seconds / sample_recorded_at (échantillon vocal, migration 034).
+
+**project_invitations** : id, project_id, speaker_id, invited_by, message, status (pending/accepted/declined/cancelled/expired), responded_at, expires_at (+14j).
+
+**peer_validations** : id, recording_id, validator_id, vote (bool), confidence (certain/unsure), notes. Un enregistrement est validé par consensus entre locuteurs.
+
+**client_favorite_speakers** : locuteurs mis en favori par un client.
+
+### Argent — zone à haut risque
+**wallet_transactions** : id, speaker_id, amount_fcfa, type, status, reference_table, reference_id, description. Registre append-only des mouvements.
+
+**withdrawals** : id, speaker_id, amount_fcfa (>0), method, destination, status (pending/…), processed_by, processed_at, rejection_reason, transaction_reference.
+
+> Le solde est protégé par une contrainte SQL (`withdrawal_balance_check`, migration 036). **Ne jamais calculer ou modifier un solde côté client.** Tout passe par l'Edge Function `request-withdrawal` et les fonctions SQL.
+
+### Accès beta & administration
+**access_requests** : demandes d'accès (email, full_name, intended_role, status, admin_notes).
+**allowed_emails** : whitelist d'emails autorisés à s'inscrire, avec rôle pré-assigné.
+**notifications** : id, user_id, type, payload (JSONB), read_at.
+**email_logs** : traçabilité des emails transactionnels envoyés.
+**feedbacks** : retours utilisateurs remontés depuis l'app (bouton feedback).
+**rate_limits** : compteurs de rate limiting persistés (migration 051).
+
 ## Storage Buckets
-- `audio-raw` (privé) : WebM uploadés par les locuteurs
-- `audio-processed` (privé) : WAV traités par le serveur Python
-- `exports` (privé) : ZIP des datasets exportés
+- `audio-raw` (**privé**) : WebM uploadés par les locuteurs (cycle de vie / purge : migration 038)
+- `audio-processed` (**privé**) : WAV traités par le serveur Python
+- `exports` (**privé**) : ZIP des datasets exportés
+- `speaker-samples` (**public en lecture**) : échantillons vocaux de présentation des locuteurs. Écriture restreinte par policy au locuteur propriétaire. Ne jamais y déposer autre chose qu'un échantillon de présentation assumé public.
 
-## Edge Functions (2 seulement)
-- `get-session` : GET ?token=xxx → retourne session, phrases, recorded_phrase_ids, signed upload URL
-- `submit-recording` : POST {session_token, phrase_id, storage_path} → INSERT recording via service_role
+Les trois buckets privés ne sont accessibles que par URL signée.
 
-## Database Webhooks (2)
-- INSERT sur `recordings` → POST au serveur Python /api/process-segment
-- INSERT sur `exports` → POST au serveur Python /api/generate-export
+## Edge Functions (23)
+
+Toutes suivent le même contrat : réponse JSON `{ data }` ou `{ error }`, CORS via `_shared/cors.ts`, erreurs loguées avec `console.error`, messages d'erreur en français.
+
+**Enregistrement** : `get-session`, `submit-recording`, `get-recording-status`, `submit-validation`
+**Phrases & IA** : `upload-phrases`, `generate-subtopics-plan`, `generate-subtopic-phrases`, `import-document-translate`
+**Recrutement** : `invite-speaker`, `invite-speaker-bulk`, `cancel-invitation`, `remind-invitation`, `accept-project`
+**Argent** : `request-withdrawal`
+**Compte** : `delete-account`, `request-access`
+**Admin** (protégées par `requireAdmin`) : `add-to-whitelist`, `revoke-whitelist`, `approve-access-request`, `reject-access-request`, `suspend-account`, `revoke-account`, `reactivate-account`
+
+### Règles de sécurité des Edge Functions — non négociables
+
+1. **Valider l'auth en tout premier**, avant toute lecture de body.
+2. **Pour une fonction admin : utiliser `requireAdmin(req)` de `_shared/admin-check.ts`.** Ce helper valide le JWT *puis* relit `profiles.role` en base. Ne **jamais** faire confiance à `user_metadata.role` du JWT — il est modifiable côté client.
+3. **`service_role` uniquement côté serveur**, jamais exposé au client.
+4. **Quand une fonction utilise `service_role`, elle doit vérifier explicitement l'appartenance de la ressource.** Exemple de référence : `get-recording-status` valide que le `recording_id` demandé appartient bien à la session du token fourni. Sans ce contrôle → IDOR.
+5. **Rate-limiter toute fonction coûteuse ou abusable** (IA, envoi d'emails, argent) via `_shared/rate-limit-db.ts`. Déjà appliqué sur : `generate-subtopics-plan`, `generate-subtopic-phrases`, `import-document-translate`, `request-access`, `request-withdrawal`, `invite-speaker-bulk`, `submit-validation`.
+6. Les fonctions publiques (token anonyme) ont `verify_jwt = false` dans `supabase/config.toml` et **doivent valider le token elles-mêmes**.
+
+## Database Webhooks
+- INSERT sur `recordings` → POST au serveur Python `/api/process-segment`
+- INSERT sur `exports` → POST au serveur Python `/api/generate-export`
+
+Les webhooks passent par `pg_net` et sont **signés en HMAC** (migration 037). Le secret vit dans une fonction SQL `_webhook_hmac_secret()`. La communication avec le serveur Python ne part **jamais** du frontend.
 
 ## Contrat avec le serveur Python
-Le serveur Python est géré par le data scientist. Il reçoit les webhooks et UPDATE directement la table recordings avec : processed_storage_path, processing_status, is_valid, snr_db, clipping_pct, silence_ratio, rejection_reasons, qc_profile_used, duration_seconds, processed_at. Le frontend écoute ces changements via Supabase Realtime.
+Géré par le data scientist, hébergé sur Railway. Il reçoit les webhooks et UPDATE directement `recordings` : processed_storage_path, processing_status, is_valid, snr_db, clipping_pct, silence_ratio, dnsmos, rejection_reasons, qc_profile_used, duration_seconds, processed_at. Le frontend écoute ces changements via Supabase Realtime (`use-realtime-recordings`).
+
+Les `rejection_reasons` arrivent en anglais → traduites par `src/lib/qc-translations.ts`.
+
+Fiabilité : retry automatique des enregistrements bloqués (`auto_retry_stuck_recordings`, migration 040) et surveillance (`health_check_critical`, `health_daily_digest`, migration 039).
+
+## Piège PL/pgSQL — `RETURNS TABLE` et ambiguïté de colonnes
+
+Dans une fonction `RETURNS TABLE (...)`, **chaque colonne de sortie devient une variable PL/pgSQL** visible dans tout le corps. Une requête qui référence une colonne du même nom sans la qualifier lève `column reference "x" is ambiguous` — **à l'exécution seulement**. La fonction se crée sans erreur : le bug n'apparaît qu'au premier appel réel, donc en production.
+
+C'est ce qui a cassé `claim_next_phrases` (bug corrigé par la migration 058) : la sortie déclarait `project_id UUID` et un `DELETE ... WHERE project_id = v_project_id` non qualifié rendait la page locuteur inaccessible.
+
+Règles à appliquer dans toute fonction `RETURNS TABLE` :
+- **Qualifier chaque colonne par un alias de table** (`pc.project_id`, `p.position`), y compris dans les `DELETE` et `UPDATE` — qui acceptent un alias : `DELETE FROM t alias WHERE alias.col = ...`
+- Préfixer les variables locales `v_` et les paramètres `p_`
+- Ajouter `#variable_conflict use_column` juste avant le `DECLARE` comme filet de sécurité
+- **Appeler la fonction au moins une fois** après `db push` : la création réussit toujours, seule l'exécution révèle ce type d'erreur
+
+## Quotas — attention à la triple duplication
+
+Les limites de génération IA sont écrites **à trois endroits** qui doivent rester synchronisés :
+1. `src/lib/quotas.ts` (front)
+2. `supabase/functions/_shared/quotas.ts` (Deno ne peut pas importer le fichier front)
+3. Les migrations SQL qui les hardcodent : **045, 049, 050, 056**
+
+Valeurs actuelles : `PROJECT_PHRASE_QUOTA = 20000`, sous-thème entre 50 et 500 phrases.
+
+**Si tu modifies un quota, modifie les trois.** Une désynchronisation produit des erreurs silencieuses côté base.
+
+`tests/quotas-sync.test.ts` vérifie automatiquement la cohérence entre les deux fichiers TS et la migration 056 : lancer `npm test` après tout changement de quota suffit à détecter un oubli. Les migrations 045/049/050 hardcodent aussi des bornes et ne sont pas couvertes — les relire à la main.
+
+## Types — deux fichiers, deux usages
+
+- `src/types/database.ts` : types métier **écrits à la main**, avec des union types stricts (`gender`, `withdrawal_method`, statuts…). **C'est la source de vérité pour le code applicatif.**
+- `src/types/supabase-generated.ts` : sortie de la CLI Supabase, sert de référence au schéma.
+
+Le client dans `src/lib/supabase.ts` est **volontairement non typé par `Database`** : le typage générique écrase les union types stricts en `string` et fait perdre la sécurité de type sur les valeurs métier. Les requêtes sont typées explicitement au point d'appel (`as unknown as { data: … }`). Ne pas « corriger » ce choix sans mesurer la régression de typage.
 
 ## Routes
-- `/login` → LoginPage (public)
-- `/register` → RegisterPage (public)
-- `/dashboard` → DashboardPage (protégé)
-- `/project/new` → NewProjectPage (protégé)
-- `/project/:id` → ProjectPage (protégé)
-- `/record/:token` → RecordPage (public, AUCUN layout, fullscreen)
+
+**Public** : `/` (landing), `/login`, `/register`, `/speaker/register`, `/request-access`, `/record/:token` (token anonyme, rétro-compat, fullscreen)
+
+**Client** (`client` + `admin`) : `/dashboard`, `/project/new`, `/project/:id`, `/project/:id/subtopic/:subId`, `/speakers`, `/speakers/:id`, `/account`
+
+**Locuteur** (`speaker`) : `/speaker/onboarding`, `/speaker/dashboard`, `/speaker/projects`, `/speaker/invitations`, `/speaker/invitations/:id`, `/speaker/notifications`, `/speaker/wallet`, `/speaker/profile`, `/speaker/validate`, `/speaker/record/:sessionId` (fullscreen, sans layout)
+
+**Admin** (`admin`) : `/admin`, `/admin/requests`, `/admin/whitelist`, `/admin/users`, `/admin/emails`, `/admin/feedbacks`, `/admin/withdrawals`
+
+Fallback `*` → redirection vers `/`.
+
+Toutes les pages sont lazy-loadées **sauf** `LoginPage` et `RegisterPage` (chemins critiques d'auth). Ce découpage fait passer le bundle initial de ~856 kB à ~400 kB — le conserver en ajoutant une route.
+
+## Hooks
+
+Un hook par domaine de données, tous dans `src/hooks/`. Avant d'écrire une requête Supabase dans un composant, vérifier qu'un hook ne la couvre pas déjà.
+
+`use-auth`, `use-projects`, `use-project`, `use-recorder`, `use-realtime-recordings`, `use-exports`, `use-phrase-drafts`, `use-subtopics`, `use-speakers`, `use-speaker-profile`, `use-speaker-recordings`, `use-speaker-sample`, `use-speaker-guard`, `use-speaker-invitations`, `use-speaker-active-projects`, `use-available-projects`, `use-project-invitations`, `use-project-team`, `use-match-speakers`, `use-peer-validation`, `use-wallet`, `use-notifications`, `use-feedbacks`, `use-access-requests`, `use-allowed-emails`, `use-admin-users`, `use-admin-user-detail`, `use-email-logs`, `use-toast`, `use-collapsed`, `use-count-up`, `use-in-view`, `use-dark-mode`, `use-invitation-detail`
+
+## Tests
+
+Suite Vitest (`vitest.config.ts`, environnement `node`). Fichiers `*.test.ts` colocalisés dans `src/` ou regroupés dans `tests/` pour les tests transverses au dépôt.
+
+Le périmètre est volontairement étroit : on ne teste que les **invariants silencieux** — ceux dont la violation ne casse ni le build ni l'affichage, mais corrompt des données ou de l'argent.
+
+- `src/lib/text-parser.test.ts` — parsing des phrases uploadées (espaces, CRLF, caractères wolof/pulaar)
+- `tests/quotas-sync.test.ts` — cohérence des quotas entre front, Deno et SQL
+- `tests/withdrawal-rules.test.ts` — seuil de retrait dupliqué et garde-fous SQL de la migration 036
+
+**Ne pas ajouter de tests d'UI ou de hooks React** sans raison précise : ces couches bougent encore et leurs régressions sont visibles immédiatement. Le rendement d'un test est maximal là où le bug est invisible.
+
+Quand tu écris un test, vérifie qu'il **peut échouer** : casse temporairement le code visé et confirme que le test rougit. Un test qui passe quoi qu'il arrive donne une fausse assurance.
+
+## Dette technique connue
+
+À garder en tête, sans obligation de traiter dans une tâche non liée :
+- **Aucune CI.** `npm test` doit être lancé à la main avant un déploiement.
+- **Le seuil minimum de retrait (5 000 FCFA) est hardcodé** dans `use-wallet.ts`, `speaker-wallet-page.tsx` et `request-withdrawal/index.ts`, sans constante partagée. `tests/withdrawal-rules.test.ts` détecte une divergence, mais extraire une constante serait plus propre.
+- **Fichiers trop gros** : `new-project-page.tsx` (~1400 l.), `landing-page.tsx` (~1190 l.), `speaker-record-page.tsx` (~1080 l.), `record-page.tsx` (~814 l.), `subtopics-panel.tsx` (~863 l.). À découper en sous-composants dès qu'on y retouche substantiellement.
+- Les migrations 006→013 sont onze correctifs successifs d'URL de webhook — bruit historique, ne pas s'en inspirer.
+- `daande-video/` est un projet Remotion imbriqué dans le repo, indépendant du produit.
 
 ---
 
@@ -126,7 +286,7 @@ Le serveur Python est géré par le data scientist. Il reçoit les webhooks et U
 
 ## Signature visuelle
 
-- **Waveform animée** (voir `Sections.jsx` landing pour le pattern) : barres verticales en gradient blanc→gris, animation sinusoïdale. C'est la signature de marque.
+- **Waveform animée** : barres verticales en gradient blanc→gris, animation sinusoïdale. C'est la signature de marque (`src/components/ui/waveform.tsx`).
 - **Dataset preview** : panneau window chrome `#0f1011` avec 3 dots macOS et URL monospace dans un input pill — pour les démos produit.
 
 ## Règles globales
@@ -138,19 +298,21 @@ Le serveur Python est géré par le data scientist. Il reçoit les webhooks et U
 
 ## Layouts
 
-**AppLayout / SpeakerLayout** (authentifié) :
-- Desktop ≥1024px : sidebar fixe 240px sur fond `#0f1011` (panel) + contenu sur fond `#08090a` (marketing). Item actif = fond tint `0.04` + texte `#f7f8f8`. Pas d'indicateur vertical coloré.
+**AppLayout / SpeakerLayout / AdminLayout** (authentifiés) :
+- Desktop ≥1024px : sidebar fixe 240px sur fond `#0f1011` (panel) + contenu sur fond `#08090a`. Item actif = fond tint `0.04` + texte `#f7f8f8`. Pas d'indicateur vertical coloré.
 - Mobile <1024px : header fixe en haut (logo + badge Beta éventuel) + bottom nav (icônes, item actif lumineux). Contenu scroll entre les deux.
 
 **PublicLayout** (login, register) : contenu centré, card `tint-02` avec border `0.08` radius `12px`, max 420px.
 
-**RecordPage** : fullscreen, flex column, `100dvh`. Zone haute (20%) compteur de progression en mono, zone centrale (50%) LA PHRASE en Inter 510 `#f7f8f8`, zone basse (30%) bouton micro + waveform. Fond `#08090a` comme le reste — plus d'exception "fond clair".
+**Pages d'enregistrement** (`/record/:token`, `/speaker/record/:sessionId`) : fullscreen, flex column, `100dvh`, aucun layout. Zone haute (20%) compteur de progression en mono, zone centrale (50%) LA PHRASE en Inter 510 `#f7f8f8`, zone basse (30%) bouton micro + waveform. Fond `#08090a`.
+
+**Modals** : toujours `items-end sm:items-center` + `rounded-t-2xl sm:rounded-2xl` + `max-h-[92dvh]` — sinon la largeur casse sur mobile.
 
 ## Responsive
 
 - Mobile-first toujours
 - Breakpoints : sm 640px, md 768px, lg 1024px, xl 1280px
-- La page /record/:token est conçue pour un Samsung Galaxy A14 (360x800, Chrome Android, 3G)
+- Les pages d'enregistrement sont conçues pour un Samsung Galaxy A14 (360x800, Chrome Android, 3G)
 - Bouton d'enregistrement : 80px minimum, zone tactile 96px
 - Phrase à lire : 24px minimum sur mobile
 - Aucun scroll horizontal nulle part
@@ -158,7 +320,7 @@ Le serveur Python est géré par le data scientist. Il reçoit les webhooks et U
 ## Performance
 
 - Fonts préchargées dans index.html (link preload)
-- Lazy loading des images
+- Lazy loading des routes (déjà en place) et des images
 - Animations GPU-friendly uniquement (transform, opacity)
 - Skeleton/shimmer pour les états de chargement
 - Upload TUS avec retry pour les connexions instables
