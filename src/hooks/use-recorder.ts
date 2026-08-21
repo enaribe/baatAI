@@ -78,6 +78,7 @@ export function useRecorder(): UseRecorderReturn {
         clearInterval(timerRef.current)
 
         const recorded = new Blob(chunks.current, { type: recorder.mimeType })
+        setDuration((Date.now() - startTimeRef.current) / 1000)
         const url = URL.createObjectURL(recorded)
         previewUrlRef.current = url
         setPreviewUrl(url)

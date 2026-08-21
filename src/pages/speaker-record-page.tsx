@@ -499,7 +499,9 @@ export function SpeakerRecordPage() {
     }
   }, [currentPhrase, phraseStatuses])
 
-  const formatDuration = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  // Math.floor sur les secondes : la durée figée à l'arrêt est décimale.
+  const formatDuration = (s: number) =>
+    `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
   /* ---------- LOADING ---------- */
   if (view === 'loading') {
@@ -1042,10 +1044,11 @@ export function SpeakerRecordPage() {
               }}
             >
               <Headphones className="w-4 h-4 shrink-0 text-[var(--t-fg-3)]" strokeWidth={1.75} />
-              <AudioPlayer src={recorder.previewUrl} className="flex-1 min-w-0" />
-              <span className="text-[11px] text-[var(--t-fg-4)] tabular-nums shrink-0" style={mono}>
-                {formatDuration(recorder.duration)}
-              </span>
+              <AudioPlayer
+                src={recorder.previewUrl}
+                className="flex-1 min-w-0"
+                knownDuration={recorder.duration}
+              />
             </div>
             <p className="mt-2 text-[11px] text-[var(--t-fg-4)] text-center" style={sans}>
               Réécoute-toi avant d'envoyer.

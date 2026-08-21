@@ -4,9 +4,15 @@ import { Play, Pause } from 'lucide-react'
 interface AudioPlayerProps {
   src: string
   className?: string
+  /**
+   * Durée connue en secondes. Indispensable pour un blob MediaRecorder : son
+   * en-tête WebM ne porte pas la durée, donc `audio.duration` vaut Infinity
+   * tant que le fichier n'a pas été parcouru en entier.
+   */
+  knownDuration?: number
 }
 
-export function AudioPlayer({ src, className = '' }: AudioPlayerProps) {
+export function AudioPlayer({ src, className = '', knownDuration }: AudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null)
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -16,38 +22,71 @@ export function AudioPlayer({ src, className = '' }: AudioPlayerProps) {
     const audio = audioRef.current
     if (!audio) return
 
-    const onLoaded = () => setDuration(audio.duration)
+    // Un WebM de MediaRecorder annonce une durée Infinity : on ne la retient
+    // que si elle est exploitable, sinon on garde knownDuration.
+    const onLoaded = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setDuration(audio.duration)
+      }
+    }
     const onTimeUpdate = () => setCurrentTime(audio.currentTime)
-    const onEnded = () => setPlaying(false)
+    const onEnded = () => { setPlaying(false); setCurrentTime(0) }
 
     audio.addEventListener('loadedmetadata', onLoaded)
+    audio.addEventListener('durationchange', onLoaded)
     audio.addEventListener('timeupdate', onTimeUpdate)
     audio.addEventListener('ended', onEnded)
 
     return () => {
       audio.removeEventListener('loadedmetadata', onLoaded)
+      audio.removeEventListener('durationchange', onLoaded)
       audio.removeEventListener('timeupdate', onTimeUpdate)
       audio.removeEventListener('ended', onEnded)
     }
   }, [src])
 
-  const togglePlay = useCallback(() => {
+  // Changement de source : on repart de zéro sans passer par un effet, qui
+  // provoquerait un rendu en cascade. React ré-exécute simplement le composant.
+  const [renderedSrc, setRenderedSrc] = useState(src)
+  if (renderedSrc !== src) {
+    setRenderedSrc(src)
+    setCurrentTime(0)
+    setPlaying(false)
+    setDuration(0)
+  }
+
+  // La durée connue prime tant que le fichier n'a pas livré la sienne.
+  const effectiveDuration = duration > 0
+    ? duration
+    : (knownDuration && knownDuration > 0 ? knownDuration : 0)
+
+  const togglePlay = useCallback(async () => {
     const audio = audioRef.current
     if (!audio) return
-    if (playing) audio.pause()
-    else audio.play()
-    setPlaying(!playing)
+    if (playing) {
+      audio.pause()
+      setPlaying(false)
+      return
+    }
+    try {
+      // play() rejette si la lecture est interrompue : ne pas afficher « pause »
+      // alors que rien ne joue.
+      await audio.play()
+      setPlaying(true)
+    } catch {
+      setPlaying(false)
+    }
   }, [playing])
 
   const handleSeek = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       const audio = audioRef.current
-      if (!audio || !duration) return
+      if (!audio || !effectiveDuration) return
       const rect = e.currentTarget.getBoundingClientRect()
       const ratio = (e.clientX - rect.left) / rect.width
-      audio.currentTime = ratio * duration
+      audio.currentTime = ratio * effectiveDuration
     },
-    [duration],
+    [effectiveDuration],
   )
 
   const formatTime = (seconds: number) => {
@@ -56,11 +95,14 @@ export function AudioPlayer({ src, className = '' }: AudioPlayerProps) {
     return `${m}:${s.toString().padStart(2, '0')}`
   }
 
-  const progress = duration > 0 ? (currentTime / duration) * 100 : 0
+  const progress = effectiveDuration > 0 ? (currentTime / effectiveDuration) * 100 : 0
 
   return (
     <div className={`inline-flex items-center gap-2.5 ${className}`}>
-      <audio ref={audioRef} src={src} preload="metadata" />
+      {/* preload="auto" : le blob est déjà en mémoire, rien à télécharger.
+          Avec "metadata", Chrome parcourt le WebM entier pour trouver sa durée
+          et la lecture ne démarre qu'après ce scan. */}
+      <audio ref={audioRef} src={src} preload="auto" />
 
       <button
         onClick={togglePlay}
@@ -84,7 +126,7 @@ export function AudioPlayer({ src, className = '' }: AudioPlayerProps) {
         className="text-[11px] tabular-nums text-[#8a8f98] shrink-0"
         style={{ fontFamily: 'var(--font-mono)' }}
       >
-        {formatTime(currentTime)}/{formatTime(duration)}
+        {formatTime(currentTime)}/{formatTime(effectiveDuration)}
       </span>
     </div>
   )
