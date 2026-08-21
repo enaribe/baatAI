@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { X, CheckCircle2, XCircle, AlertTriangle, Clock } from 'lucide-react'
 import { Badge } from './ui/badge'
 import { AudioPlayer } from './ui/audio-player'
+import { ClientReviewPanel } from './client-review-panel'
 import { supabase } from '../lib/supabase'
 import { getRejectionInfo, translateRecordingStatus } from '../lib/qc-translations'
 import type { Recording, Phrase, RecordingSession } from '../types/database'
@@ -11,9 +12,11 @@ interface RecordingDetailModalProps {
   phrase: Phrase | null
   session: RecordingSession | null
   onClose: () => void
+  /** Appelé après une revue, pour recharger la liste. À défaut, ferme le modal. */
+  onReviewed?: () => void
 }
 
-export function RecordingDetailModal({ recording, phrase, session, onClose }: RecordingDetailModalProps) {
+export function RecordingDetailModal({ recording, phrase, session, onClose, onReviewed }: RecordingDetailModalProps) {
   const [rawUrl, setRawUrl] = useState<string | null>(null)
   const [processedUrl, setProcessedUrl] = useState<string | null>(null)
 
@@ -210,6 +213,14 @@ export function RecordingDetailModal({ recording, phrase, session, onClose }: Re
               <AudioBlock label="Traité (WAV)" url={processedUrl} emptyHint="Pas encore disponible" />
             </div>
           </div>
+
+          {/* Revue client : juste sous l'audio, pour trancher après écoute. */}
+          <ClientReviewPanel
+            recordingId={recording.id}
+            currentReview={recording.client_review}
+            currentFeedback={recording.client_feedback}
+            onReviewed={onReviewed ?? onClose}
+          />
 
           <div>
             <h3 className="text-xs font-bold text-sand-500 dark:text-sand-400 uppercase tracking-wide mb-2">

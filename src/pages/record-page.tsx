@@ -312,6 +312,10 @@ export function RecordPage() {
       setUploadError(err instanceof Error ? err.message : "Erreur d'envoi")
     } finally {
       setIsUploading(false)
+      // Cette page (token anonyme) envoie sans étape de relecture : on rend
+      // immédiatement le recorder à 'idle', sinon il resterait en 'reviewing'
+      // et le bouton micro ne reviendrait jamais.
+      recorder.discard()
     }
   }, [
     currentPhrase, sessionData, recorder, token,

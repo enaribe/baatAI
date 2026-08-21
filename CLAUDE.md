@@ -113,6 +113,8 @@ supabase/
 
 **phrase_claims** : réservation d'une phrase par un locuteur pour éviter que deux locuteurs enregistrent la même (file d'attente dynamique, migration 057).
 
+> **Trois avis coexistent sur un enregistrement, à ne pas confondre.** `is_valid` est écrit par le QC automatique (serveur Python) *et* écrasé par le consensus des pairs (trigger `apply_peer_consensus`, migration 019). `client_review` / `client_feedback` (migration 059) portent l'avis du **client owner du projet**, dans des colonnes séparées précisément pour qu'un vote de pairs tardif n'efface pas sa décision. Ne jamais réutiliser `is_valid` pour un nouvel acteur.
+
 **exports** : id, project_id, format (ljspeech/huggingface/csv_wav), storage_path, total_segments, total_duration_seconds, file_size_bytes, filters_applied (JSONB), status (pending/generating/ready/failed).
 
 ### Génération de phrases par IA
@@ -144,6 +146,16 @@ supabase/
 **feedbacks** : retours utilisateurs remontés depuis l'app (bouton feedback).
 **rate_limits** : compteurs de rate limiting persistés (migration 051).
 
+## Écrire dans `recordings` — aucune policy d'écriture
+
+La table `recordings` n'expose **que des policies SELECT** (migrations 002 et 018). Ni le client ni le locuteur ne peuvent faire d'`UPDATE`, `INSERT` ou `DELETE` via PostgREST. Toute écriture passe donc par :
+- une fonction `SECURITY DEFINER` qui vérifie elle-même l'appartenance — `retry_recording` / `delete_recording` (040, contrôle locuteur), `review_recording` (059, contrôle owner du projet) ;
+- ou le `service_role` côté serveur (`submit-recording`, serveur Python).
+
+En ajoutant une fonction de ce type, **vérifier l'appartenance explicitement** : `SECURITY DEFINER` contourne RLS, donc l'absence de contrôle vaut IDOR.
+
+Corollaire : un redo (`submit-recording`) fait un `upsert` sur `(project_id, phrase_id)` qui **doit réinitialiser tous les champs d'avis** — `is_valid`, mais aussi `client_review` / `client_feedback`. Sinon une phrase refaite reste marquée refusée.
+
 ## Storage Buckets
 - `audio-raw` (**privé**) : WebM uploadés par les locuteurs (cycle de vie / purge : migration 038)
 - `audio-processed` (**privé**) : WAV traités par le serveur Python
@@ -160,6 +172,7 @@ Toutes suivent le même contrat : réponse JSON `{ data }` ou `{ error }`, CORS 
 **Phrases & IA** : `upload-phrases`, `generate-subtopics-plan`, `generate-subtopic-phrases`, `import-document-translate`
 **Recrutement** : `invite-speaker`, `invite-speaker-bulk`, `cancel-invitation`, `remind-invitation`, `accept-project`
 **Argent** : `request-withdrawal`
+**Revue client** : la RPC SQL `review_recording` (pas une Edge Function)
 **Compte** : `delete-account`, `request-access`
 **Admin** (protégées par `requireAdmin`) : `add-to-whitelist`, `revoke-whitelist`, `approve-access-request`, `reject-access-request`, `suspend-account`, `revoke-account`, `reactivate-account`
 

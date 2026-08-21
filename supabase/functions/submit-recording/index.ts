@@ -139,6 +139,13 @@ Deno.serve(async (req) => {
           processing_status: "pending",
           is_valid: null,
           processed_at: null,
+          // Un redo repart d'une page blanche : la revue du client portait sur
+          // l'ancien audio. Sans ce reset, la phrase resterait marquée
+          // « refusée par le client » alors qu'elle vient d'être refaite.
+          client_review: null,
+          client_feedback: null,
+          client_reviewed_at: null,
+          client_reviewed_by: null,
         },
         { onConflict: "project_id,phrase_id" },
       )

@@ -75,6 +75,7 @@ export function VoiceSampleSection({
   const handleDiscard = () => {
     if (ui.kind === 'preview') URL.revokeObjectURL(ui.url)
     setPreviewPlaying(false)
+    recorder.discard()
     setUi({ kind: 'idle' })
   }
 
@@ -88,6 +89,7 @@ export function VoiceSampleSection({
     if (result) {
       URL.revokeObjectURL(ui.url)
       setPreviewPlaying(false)
+      recorder.discard()
       setUi({ kind: 'saved' })
       onUpdated()
       setTimeout(() => setUi({ kind: 'idle' }), 1500)

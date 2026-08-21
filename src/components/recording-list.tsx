@@ -15,9 +15,11 @@ interface RecordingListProps {
   recordings: Recording[]
   phrases: Phrase[]
   sessions: RecordingSession[]
+  /** Rechargement après une revue client. */
+  onReviewed?: () => void
 }
 
-type QcFilter = 'all' | 'valid' | 'rejected' | 'processing' | 'failed'
+type QcFilter = 'all' | 'valid' | 'rejected' | 'processing' | 'failed' | 'to_review' | 'client_rejected'
 
 const filterLabels: Record<QcFilter, string> = {
   all: 'Tous',
@@ -25,9 +27,11 @@ const filterLabels: Record<QcFilter, string> = {
   rejected: 'Rejetés',
   processing: 'En cours',
   failed: 'Échec',
+  to_review: 'À écouter',
+  client_rejected: 'Refusés par vous',
 }
 
-export function RecordingList({ recordings, phrases, sessions }: RecordingListProps) {
+export function RecordingList({ recordings, phrases, sessions, onReviewed }: RecordingListProps) {
   const [filter, setFilter] = useState<QcFilter>('all')
   const [selected, setSelected] = useState<Recording | null>(null)
 
@@ -36,13 +40,22 @@ export function RecordingList({ recordings, phrases, sessions }: RecordingListPr
 
   const counts = useMemo(() => {
     let valid = 0; let rejected = 0; let processing = 0; let failed = 0
+    let toReview = 0; let clientRejected = 0
     for (const r of recordings) {
       if (r.processing_status === 'failed') failed++
       else if (r.processing_status === 'pending' || r.processing_status === 'processing') processing++
       else if (r.is_valid === true) valid++
       else if (r.is_valid === false) rejected++
+
+      if (r.client_review === 'rejected') clientRejected++
+      // « À écouter » : le QC automatique est passé, mais personne n'a encore
+      // tranché côté client.
+      else if (r.client_review == null && r.processing_status === 'completed') toReview++
     }
-    return { all: recordings.length, valid, rejected, processing, failed }
+    return {
+      all: recordings.length, valid, rejected, processing, failed,
+      to_review: toReview, client_rejected: clientRejected,
+    }
   }, [recordings])
 
   const filtered = useMemo(() => {
@@ -52,6 +65,8 @@ export function RecordingList({ recordings, phrases, sessions }: RecordingListPr
       if (filter === 'processing') return r.processing_status === 'pending' || r.processing_status === 'processing'
       if (filter === 'valid') return r.processing_status === 'completed' && r.is_valid === true
       if (filter === 'rejected') return r.processing_status === 'completed' && r.is_valid === false
+      if (filter === 'client_rejected') return r.client_review === 'rejected'
+      if (filter === 'to_review') return r.client_review == null && r.processing_status === 'completed'
       return true
     })
   }, [recordings, filter])
@@ -236,6 +251,7 @@ export function RecordingList({ recordings, phrases, sessions }: RecordingListPr
           phrase={phraseMap.get(selected.phrase_id) ?? null}
           session={sessionMap.get(selected.session_id) ?? null}
           onClose={() => setSelected(null)}
+          onReviewed={() => { setSelected(null); onReviewed?.() }}
         />
       )}
     </div>

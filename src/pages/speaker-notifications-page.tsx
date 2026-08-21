@@ -54,8 +54,15 @@ function buildDisplay(n: Notification): NotifDisplay {
     },
     recording_rejected: {
       icon: <AlertTriangle {...iconProps} className="w-3.5 h-3.5 text-[#fca5a5]" strokeWidth={1.75} />,
-      title: 'Enregistrement rejeté',
-      body: `Un enregistrement sur ${projectName} n'a pas passé le contrôle qualité`,
+      // Deux origines possibles : le QC automatique, ou le client qui a écouté.
+      // Le second porte un motif écrit, bien plus actionnable — on l'affiche.
+      title: p.source === 'client' ? 'Enregistrement refusé par le client' : 'Enregistrement rejeté',
+      body: p.source === 'client' && p.feedback
+        ? `${projectName} — « ${p.feedback as string} »`
+        : `Un enregistrement sur ${projectName} n'a pas passé le contrôle qualité`,
+      // La route d'enregistrement exige un session_id, absent du payload : on
+      // renvoie vers la liste des projets, d'où le locuteur reprend sa session.
+      href: '/speaker/projects',
     },
     project_completed: {
       icon: <Check {...iconProps} className="w-3.5 h-3.5 text-[#10b981]" strokeWidth={1.75} />,

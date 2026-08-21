@@ -1,12 +1,18 @@
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 
-type RecorderState = 'idle' | 'recording' | 'stopped'
+type RecorderState = 'idle' | 'recording' | 'reviewing'
 
 interface UseRecorderReturn {
   state: RecorderState
   duration: number
+  /** Blob du dernier enregistrement, disponible en état 'reviewing'. */
+  blob: Blob | null
+  /** URL locale (objectURL) du dernier enregistrement, pour réécoute avant envoi. */
+  previewUrl: string | null
   start: () => Promise<void>
   stop: () => Promise<Blob | null>
+  /** Jette l'enregistrement en attente et revient à 'idle'. */
+  discard: () => void
   error: string | null
 }
 
@@ -14,16 +20,35 @@ export function useRecorder(): UseRecorderReturn {
   const [state, setState] = useState<RecorderState>('idle')
   const [duration, setDuration] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const [blob, setBlob] = useState<Blob | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
 
   const mediaRecorder = useRef<MediaRecorder | null>(null)
   const chunks = useRef<Blob[]>([])
   const timerRef = useRef<number>(0)
   const startTimeRef = useRef<number>(0)
   const resolveStop = useRef<((blob: Blob | null) => void) | null>(null)
+  // Miroir de previewUrl : le cleanup au démontage ne doit pas dépendre du state,
+  // sinon il révoque l'URL courante à chaque re-render.
+  const previewUrlRef = useRef<string | null>(null)
+
+  // Une objectURL non révoquée retient le blob en mémoire. Sur un téléphone bas
+  // de gamme, 200 phrases enregistrées à la suite finissent par saturer l'onglet.
+  const releasePreview = useCallback(() => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current)
+      previewUrlRef.current = null
+    }
+    setPreviewUrl(null)
+  }, [])
+
+  useEffect(() => releasePreview, [releasePreview])
 
   const start = useCallback(async () => {
     setError(null)
     setDuration(0)
+    setBlob(null)
+    releasePreview()
     chunks.current = []
 
     try {
@@ -52,9 +77,13 @@ export function useRecorder(): UseRecorderReturn {
         stream.getTracks().forEach((t) => t.stop())
         clearInterval(timerRef.current)
 
-        const blob = new Blob(chunks.current, { type: recorder.mimeType })
-        setState('stopped')
-        resolveStop.current?.(blob)
+        const recorded = new Blob(chunks.current, { type: recorder.mimeType })
+        const url = URL.createObjectURL(recorded)
+        previewUrlRef.current = url
+        setPreviewUrl(url)
+        setBlob(recorded)
+        setState('reviewing')
+        resolveStop.current?.(recorded)
         resolveStop.current = null
       }
 
@@ -83,7 +112,7 @@ export function useRecorder(): UseRecorderReturn {
       }
       setState('idle')
     }
-  }, [])
+  }, [releasePreview])
 
   const stop = useCallback((): Promise<Blob | null> => {
     return new Promise((resolve) => {
@@ -98,5 +127,12 @@ export function useRecorder(): UseRecorderReturn {
     })
   }, [])
 
-  return { state, duration, start, stop, error }
+  const discard = useCallback(() => {
+    releasePreview()
+    setBlob(null)
+    setDuration(0)
+    setState('idle')
+  }, [releasePreview])
+
+  return { state, duration, blob, previewUrl, start, stop, discard, error }
 }

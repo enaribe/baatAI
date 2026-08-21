@@ -20,6 +20,7 @@ import { ExportPanel } from '../components/export-panel'
 import { RecruitmentPanel } from '../components/recruitment/recruitment-panel'
 import { ProjectSettingsPanel } from '../components/project-settings-panel'
 import { SubtopicsPanel } from '../components/subtopics-panel'
+import { ImportDocumentPanel } from '../components/import-document-panel'
 import { PhrasesQuotaBanner } from '../components/phrases-quota-banner'
 import type { ProjectStatus } from '../types/database'
 
@@ -328,6 +329,10 @@ export function ProjectPage() {
         {activeTab === 'phrases' && (
           <div className="flex flex-col gap-6">
             <PhrasesQuotaBanner subtopics={subtopics} validatedPhrasesCount={totalPhrases} />
+            <ImportDocumentPanel
+              projectId={project.id}
+              onImported={() => { void refetch(); void refetchSubtopics() }}
+            />
             <SubtopicsPanel
               projectId={project.id}
               subtopics={subtopics}
@@ -361,7 +366,7 @@ export function ProjectPage() {
           />
         )}
         {activeTab === 'recordings' && (
-          <RecordingList recordings={recordings} phrases={phrases} sessions={sessions} />
+          <RecordingList recordings={recordings} phrases={phrases} sessions={sessions} onReviewed={refetch} />
         )}
         {activeTab === 'exports' && (
           <ExportPanel

@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import {
   Square, Check, Loader2, AlertCircle, RotateCcw, Mic,
   AlertTriangle, List, ArrowLeft, ArrowRight, Clock, ChevronRight,
-  CheckCircle2, Headphones,
+  CheckCircle2, Headphones, Trash2,
 } from 'lucide-react'
 import { useRecorder } from '../hooks/use-recorder'
 import { useAuth } from '../hooks/use-auth'
@@ -11,6 +11,7 @@ import { useWallet } from '../hooks/use-wallet'
 import { getRejectionInfo } from '../lib/qc-translations'
 import { supabase } from '../lib/supabase'
 import { Waveform } from '../components/ui/waveform'
+import { AudioPlayer } from '../components/ui/audio-player'
 import { SpeakerRecordingDetailModal } from '../components/speaker-recording-detail-modal'
 import type { Phrase } from '../types/database'
 
@@ -25,6 +26,10 @@ interface PhraseStatus {
   qcStatus: 'pending' | 'processing' | 'completed' | 'failed' | null
   isValid: boolean | null
   reasons: string[]
+  /** Avis du client owner du projet, indépendant du QC automatique. */
+  clientReview?: 'approved' | 'rejected' | null
+  /** Motif écrit du refus client, à afficher au locuteur. */
+  clientFeedback?: string | null
   /** Timestamp de soumission, pour détecter les recordings stuck */
   submittedAt?: number
 }
@@ -99,6 +104,8 @@ export function SpeakerRecordPage() {
           processing_status: string
           is_valid: boolean | null
           rejection_reasons: string[] | null
+          client_review: 'approved' | 'rejected' | null
+          client_feedback: string | null
         }
         type ProjectRow = { name: string; rate_per_hour_fcfa: number; language_label: string | null }
 
@@ -117,7 +124,7 @@ export function SpeakerRecordPage() {
         const [claimRes, { data: recordings }, { data: project }] = await Promise.all([
           supabase.rpc('claim_next_phrases', { p_session_id: sessionId, p_batch_size: 20 }) as unknown as Promise<{ data: ClaimedPhrase[] | null; error: { message: string } | null }>,
           supabase.from('recordings')
-            .select('id, phrase_id, processing_status, is_valid, rejection_reasons')
+            .select('id, phrase_id, processing_status, is_valid, rejection_reasons, client_review, client_feedback')
             .eq('session_id', sessionId) as unknown as Promise<{ data: RecordingRow[] | null; error: unknown }>,
           supabase.from('projects').select('name, rate_per_hour_fcfa, language_label').eq('id', session.project_id).single() as unknown as Promise<{ data: ProjectRow | null; error: unknown }>,
         ])
@@ -179,6 +186,8 @@ export function SpeakerRecordPage() {
                 qcStatus: existing.processing_status as PhraseStatus['qcStatus'],
                 isValid: existing.is_valid,
                 reasons: existing.rejection_reasons ?? [],
+                clientReview: existing.client_review,
+                clientFeedback: existing.client_feedback,
               }
             : { recorded: false, recordingId: null, qcStatus: null, isValid: null, reasons: [] }
         }
@@ -261,13 +270,17 @@ export function SpeakerRecordPage() {
   const currentPhrase = phrases[currentIndex] ?? null
   const currentStatus = currentPhrase ? phraseStatuses[currentPhrase.id] : null
   const isRecording = recorder.state === 'recording'
+  const isReviewing = recorder.state === 'reviewing'
   const progressPct = totalPhrases > 0 ? (totalRecorded / totalPhrases) * 100 : 0
 
   const goTo = useCallback((index: number) => {
     if (index >= 0 && index < phrases.length) {
+      // Une prise en attente de relecture appartient à la phrase qu'on quitte :
+      // la garder la rattacherait à la mauvaise phrase.
+      recorder.discard()
       setCurrentIndex(index); setView('record'); setUploadError('')
     }
-  }, [phrases.length])
+  }, [phrases.length, recorder])
 
   const handleStart = useCallback(async () => {
     setUploadError('')
@@ -275,8 +288,20 @@ export function SpeakerRecordPage() {
   }, [recorder])
 
   const handleStop = useCallback(async () => {
+    // N'envoie plus rien : le blob reste local et passe en relecture.
+    // Le locuteur s'écoute avant de décider (handleSubmit / handleRedo).
+    await recorder.stop()
+  }, [recorder])
+
+  const handleRedo = useCallback(async () => {
+    recorder.discard()
+    setUploadError('')
+    await recorder.start()
+  }, [recorder])
+
+  const handleSubmit = useCallback(async () => {
     if (!currentPhrase || !sessionData) return
-    const blob = await recorder.stop()
+    const blob = recorder.blob
     if (!blob) return
 
     setIsUploading(true); setUploadProgress(0); setUploadError('')
@@ -335,6 +360,7 @@ export function SpeakerRecordPage() {
         const takenId = currentPhrase.id
         setPhrases((prev) => prev.filter((p) => p.id !== takenId))
         setUploadError('Cette phrase vient d\'être enregistrée par un autre locuteur. On passe à la suivante.')
+        recorder.discard()
         return
       }
       if (!res.ok || json.error) throw new Error(json.error ?? 'Erreur lors de la soumission')
@@ -390,22 +416,33 @@ export function SpeakerRecordPage() {
       if (nextPhrase) setCurrentIndex(mergedPhrases.findIndex((p) => p.id === nextPhrase.id))
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Erreur d'envoi")
+      return
     } finally {
       setIsUploading(false)
     }
+
+    // Envoi confirmé : on jette le blob local et son objectURL.
+    // En cas d'échec, le `return` du catch le préserve pour permettre un renvoi
+    // sans réenregistrer — précieux sur une connexion instable.
+    recorder.discard()
   }, [currentPhrase, sessionData, recorder, supabaseUrl, supabaseAnonKey, phrases, currentIndex, phraseStatuses])
 
   useEffect(() => {
     if (view !== 'record') return
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.code === 'Enter') {
-        e.preventDefault(); isRecording ? handleStop() : (!isUploading && handleStart())
-      } else if (e.code === 'ArrowRight' && !isRecording && !isUploading) goTo(currentIndex + 1)
-      else if (e.code === 'ArrowLeft' && !isRecording && !isUploading) goTo(currentIndex - 1)
+        e.preventDefault()
+        if (isRecording) handleStop()
+        else if (isReviewing) { if (!isUploading) handleSubmit() }
+        else if (!isUploading) handleStart()
+      } else if (e.code === 'KeyR' && isReviewing && !isUploading) {
+        e.preventDefault(); handleRedo()
+      } else if (e.code === 'ArrowRight' && !isRecording && !isReviewing && !isUploading) goTo(currentIndex + 1)
+      else if (e.code === 'ArrowLeft' && !isRecording && !isReviewing && !isUploading) goTo(currentIndex - 1)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [view, isRecording, isUploading, currentIndex, handleStart, handleStop, goTo])
+  }, [view, isRecording, isReviewing, isUploading, currentIndex, handleStart, handleStop, handleSubmit, handleRedo, goTo])
 
   // Tick toutes les 5s pour réévaluer si un recording est "stuck" (> 30s en pending)
   const [, setNow] = useState(Date.now())
@@ -641,7 +678,8 @@ export function SpeakerRecordPage() {
         <div className="flex-1 overflow-y-auto">
           {phrases.map((phrase, idx) => {
             const status = phraseStatuses[phrase.id]
-            const isRejected = status?.isValid === false
+            const isClientRefused = status?.clientReview === 'rejected'
+            const isRejected = status?.isValid === false || isClientRefused
             const isValid = status?.isValid === true
             const isPending = status?.recorded && status.qcStatus === 'pending'
             const isCurrent = idx === currentIndex
@@ -674,6 +712,14 @@ export function SpeakerRecordPage() {
                     <p className="text-[13px] text-[var(--t-fg)] truncate" style={sans}>
                       {phrase.content}
                     </p>
+                    {isClientRefused && status?.clientFeedback && (
+                      <p
+                        className="text-[10px] text-[#fbbf24] mt-1 mb-0 truncate"
+                        style={{ ...sans, fontWeight: 510 }}
+                      >
+                        Client : {status.clientFeedback}
+                      </p>
+                    )}
                     {isRejected && status?.reasons.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1">
                         {status.reasons.map((code) => (
@@ -718,7 +764,8 @@ export function SpeakerRecordPage() {
 
   /* ---------- RECORD (main) ---------- */
   const isCurrentRecorded = currentStatus?.recorded ?? false
-  const isCurrentRejected = currentStatus?.isValid === false
+  const isClientRejected = currentStatus?.clientReview === 'rejected'
+  const isCurrentRejected = currentStatus?.isValid === false || isClientRejected
   const isCurrentValid = currentStatus?.isValid === true
 
   return (
@@ -851,7 +898,7 @@ export function SpeakerRecordPage() {
               }}
             >
               <AlertTriangle className="w-3 h-3" strokeWidth={2} />
-              À corriger
+              {isClientRejected ? 'Refusée par le client' : 'À corriger'}
             </span>
           ) : isCurrentValid ? (
             <span
@@ -922,6 +969,30 @@ export function SpeakerRecordPage() {
           ) : null}
         </div>
 
+        {/* Motif du refus client */}
+        {isClientRejected && currentStatus?.clientFeedback && (
+          <div
+            className="mb-6 max-w-[520px] px-3.5 py-3 rounded-lg"
+            style={{
+              background: 'rgba(245,158,11,0.06)',
+              border: '1px solid rgba(245,158,11,0.22)',
+            }}
+          >
+            <p
+              className="text-[10px] uppercase tracking-wider text-[#fbbf24] m-0 mb-1.5"
+              style={{ ...mono }}
+            >
+              Retour du client
+            </p>
+            <p
+              className="text-[13px] text-[var(--t-fg-2)] m-0 leading-[1.5]"
+              style={sans}
+            >
+              {currentStatus.clientFeedback}
+            </p>
+          </div>
+        )}
+
         {/* Phrase */}
         <p
           className="max-w-[760px] text-center text-[var(--t-fg)] leading-[1.2]"
@@ -960,6 +1031,28 @@ export function SpeakerRecordPage() {
           </div>
         )}
 
+        {/* Relecture : le blob est encore local, rien n'est parti sur le serveur */}
+        {isReviewing && recorder.previewUrl && !isUploading && (
+          <div className="px-5 pt-4">
+            <div
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg"
+              style={{
+                background: 'var(--t-surface-2)',
+                border: '1px solid var(--t-border)',
+              }}
+            >
+              <Headphones className="w-4 h-4 shrink-0 text-[var(--t-fg-3)]" strokeWidth={1.75} />
+              <AudioPlayer src={recorder.previewUrl} className="flex-1 min-w-0" />
+              <span className="text-[11px] text-[var(--t-fg-4)] tabular-nums shrink-0" style={mono}>
+                {formatDuration(recorder.duration)}
+              </span>
+            </div>
+            <p className="mt-2 text-[11px] text-[var(--t-fg-4)] text-center" style={sans}>
+              Réécoute-toi avant d'envoyer.
+            </p>
+          </div>
+        )}
+
         {/* Upload progress */}
         {isUploading && (
           <div className="px-5 pt-3">
@@ -994,7 +1087,12 @@ export function SpeakerRecordPage() {
                 </span>
               </>
             )}
-            {!isRecording && !isUploading && (
+            {isReviewing && !isUploading && (
+              <span className="text-[11px] text-[#7170ff]" style={mono}>
+                ○ à relire
+              </span>
+            )}
+            {!isRecording && !isReviewing && !isUploading && (
               <span className="text-[11px] text-[var(--t-fg-4)]" style={mono}>
                 {isCurrentRecorded ? '● enregistrée' : '○ prête'}
               </span>
@@ -1003,8 +1101,21 @@ export function SpeakerRecordPage() {
 
           {/* Center : bouton record */}
           <div className="flex items-center gap-2">
+            {/* Refaire (pendant la relecture) */}
+            {isReviewing && !isUploading && (
+              <button
+                onClick={handleRedo}
+                className="w-[44px] h-[44px] flex items-center justify-center rounded-full text-[var(--t-fg-2)] hover:text-[var(--t-fg)] hover:bg-[var(--t-surface-2)] transition-colors"
+                style={{ border: '1px solid var(--t-border)' }}
+                aria-label="Refaire l'enregistrement"
+                title="Refaire (R)"
+              >
+                <RotateCcw className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            )}
+
             {/* Retenter (si déjà enregistrée) */}
-            {isCurrentRecorded && !isRecording && !isUploading && (
+            {isCurrentRecorded && !isRecording && !isReviewing && !isUploading && (
               <button
                 onClick={handleStart}
                 className="w-[44px] h-[44px] flex items-center justify-center rounded-full text-[var(--t-fg-2)] hover:text-[var(--t-fg)] hover:bg-[var(--t-surface-2)] transition-colors"
@@ -1018,29 +1129,52 @@ export function SpeakerRecordPage() {
 
             {/* Bouton principal */}
             <button
-              onClick={isRecording ? handleStop : handleStart}
+              onClick={isRecording ? handleStop : isReviewing ? handleSubmit : handleStart}
               disabled={isUploading}
               className="relative w-[72px] h-[72px] rounded-full flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
               style={{
-                background: isRecording ? '#ef4444' : 'var(--t-fg)',
-                color: isRecording ? 'var(--t-fg)' : 'var(--t-bg)',
+                background: isRecording ? '#ef4444' : isReviewing ? '#5e6ad2' : 'var(--t-fg)',
+                color: isRecording ? 'var(--t-fg)' : isReviewing ? '#f7f8f8' : 'var(--t-bg)',
                 boxShadow: isRecording
                   ? '0 0 0 6px rgba(239,68,68,0.12), 0 0 0 12px rgba(239,68,68,0.06)'
-                  : '0 4px 16px -4px var(--t-border-strong)',
+                  : isReviewing
+                    ? '0 0 0 6px rgba(94,106,210,0.12), 0 4px 16px -4px rgba(94,106,210,0.4)'
+                    : '0 4px 16px -4px var(--t-border-strong)',
               }}
-              aria-label={isRecording ? "Arrêter l'enregistrement" : 'Commencer à enregistrer'}
+              aria-label={
+                isRecording
+                  ? "Arrêter l'enregistrement"
+                  : isReviewing
+                    ? "Valider et envoyer l'enregistrement"
+                    : 'Commencer à enregistrer'
+              }
             >
               {isUploading ? (
                 <Loader2 className="w-7 h-7 animate-spin" />
               ) : isRecording ? (
                 <Square className="w-5 h-5" fill="currentColor" />
+              ) : isReviewing ? (
+                <Check className="w-7 h-7" strokeWidth={2} />
               ) : (
                 <Mic className="w-7 h-7" strokeWidth={1.75} />
               )}
             </button>
 
+            {/* Supprimer la prise en cours de relecture (rien n'a été envoyé) */}
+            {isReviewing && !isUploading && (
+              <button
+                onClick={() => { recorder.discard(); setUploadError('') }}
+                className="w-[44px] h-[44px] flex items-center justify-center rounded-full transition-colors hover:bg-[rgba(239,68,68,0.08)]"
+                style={{ border: '1px solid rgba(239,68,68,0.22)', color: '#fca5a5' }}
+                aria-label="Supprimer cet enregistrement"
+                title="Supprimer"
+              >
+                <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            )}
+
             {/* Continuer (si validée ou en attente) */}
-            {isCurrentRecorded && !isCurrentRejected && !isRecording && !isUploading && currentIndex < totalPhrases - 1 && (
+            {isCurrentRecorded && !isCurrentRejected && !isRecording && !isReviewing && !isUploading && currentIndex < totalPhrases - 1 && (
               <button
                 onClick={() => goTo(currentIndex + 1)}
                 className="w-[44px] h-[44px] flex items-center justify-center rounded-full text-[var(--t-fg-2)] hover:text-[var(--t-fg)] hover:bg-[var(--t-surface-2)] transition-colors"
@@ -1070,7 +1204,9 @@ export function SpeakerRecordPage() {
               >
                 Space
               </kbd>
-              <span className="hidden sm:inline">pour {isRecording ? 'stopper' : 'démarrer'}</span>
+              <span className="hidden sm:inline">
+                pour {isRecording ? 'stopper' : isReviewing ? 'envoyer' : 'démarrer'}
+              </span>
             </span>
           </div>
         </div>

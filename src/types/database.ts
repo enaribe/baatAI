@@ -162,6 +162,8 @@ export interface RecordingSession {
   expires_at: string
 }
 
+export type ClientReview = 'approved' | 'rejected'
+
 export interface Recording {
   id: string
   session_id: string
@@ -183,6 +185,12 @@ export interface Recording {
   mos_overall: number | null
   rejection_reasons: string[] | null
   qc_profile_used: string | null
+  /** Avis du client owner du projet. Indépendant de is_valid (QC auto + pairs). */
+  client_review: ClientReview | null
+  /** Motif du refus, transmis au locuteur. Non nul quand client_review = 'rejected'. */
+  client_feedback: string | null
+  client_reviewed_at: string | null
+  client_reviewed_by: string | null
   uploaded_at: string
   processed_at: string | null
 }
