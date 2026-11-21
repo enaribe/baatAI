@@ -308,7 +308,7 @@ export function SpeakerRecordPage() {
 
     try {
       const { data: { session: authSession } } = await supabase.auth.getSession()
-      if (!authSession) throw new Error('Session expirée')
+      if (!authSession) throw new Error('Vous avez été déconnecté. Reconnectez-vous pour envoyer.')
 
       const storagePath = `${sessionData.session.project_id}/${sessionData.session.id}/${currentPhrase.id}.webm`
       const tus = await import('tus-js-client')

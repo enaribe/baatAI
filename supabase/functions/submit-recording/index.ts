@@ -78,8 +78,12 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Check expiration
-    if (new Date(session.expires_at) < new Date()) {
+    // L'expiration (+30 j, défaut de la colonne) ne vaut que pour les liens
+    // anonymes /record/:token, dont le token est le seul secret. Une session de
+    // locuteur authentifié est protégée par son JWT et le contrôle d'appartenance
+    // ci-dessus ; rien ne prolonge jamais son expires_at, donc l'appliquer
+    // bloquait tout locuteur sur un projet accepté depuis plus de 30 jours.
+    if (!session_id && new Date(session.expires_at) < new Date()) {
       return new Response(
         JSON.stringify({ error: "Session expirée" }),
         { status: 410, headers: { ...corsHeaders, "Content-Type": "application/json" } },
