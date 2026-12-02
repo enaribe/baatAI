@@ -36,6 +36,8 @@ Le produit se divise en trois espaces distincts, chacun avec son layout, ses rou
 
 Le rôle vit dans `profiles.role` (`client` / `speaker` / `admin`). `ProtectedRoute` filtre par `allowedRoles`.
 
+**Rôles sur un projet** (migration 060) : `owner` (`projects.owner_id`, ex. l'UNCHK), `manager` (ligne dans `project_members`, ex. une association : corpus, locuteurs, revue, heures — **ni export, ni paramètres, ni suppression**) et `admin`. Une seule fonction SQL décide : `can_manage_project(project_id)` ; miroir Edge Functions `_shared/project-access.ts` ; miroir front `use-project-role.ts`. **Ne jamais réécrire un contrôle `owner_id = auth.uid()`** : passer par ces fonctions, sinon les gestionnaires perdent l'accès.
+
 ## Architecture
 
 ```
@@ -72,7 +74,7 @@ src/
     └── animations.css
 
 supabase/
-├── migrations/        # 56 migrations SQL numérotées, append-only
+├── migrations/        # 61 migrations SQL numérotées, append-only
 └── functions/
     ├── _shared/       # Helpers partagés — TOUJOURS regarder ici avant d'écrire du neuf
     │   ├── admin-check.ts   # requireAdmin(req) — validation JWT + rôle
@@ -82,7 +84,7 @@ supabase/
     │   ├── quotas.ts        # Copie Deno de lib/quotas.ts
     │   ├── rate-limit-db.ts # Rate limiting persisté en base
     │   └── rate-limit.ts    # Rate limiting en mémoire
-    └── [23 fonctions]/
+    └── [24 fonctions]/
 ```
 
 ## Conventions code
@@ -98,7 +100,7 @@ supabase/
 - Git commits en français : "feat: ajout page dashboard", "fix: correction upload"
 - Textes UI en français, y compris les messages d'erreur renvoyés par les Edge Functions
 
-## Base de données — 21 tables
+## Base de données — 24 tables
 
 ### Cœur métier
 **profiles** : id (FK auth.users), full_name, organization, role (client/speaker/admin), status (active/suspended/revoked). Trigger auto-création à l'inscription (`handle_new_user`, migration 026).
@@ -146,6 +148,12 @@ supabase/
 **feedbacks** : retours utilisateurs remontés depuis l'app (bouton feedback).
 **rate_limits** : compteurs de rate limiting persistés (migration 051).
 
+### Projets gérés à plusieurs (060, 061)
+**project_members** : project_id, user_id, role (`manager`), label (nom de l'association). Écriture uniquement via `add_project_manager` / `remove_project_manager` (propriétaire ou admin).
+**project_pending_speakers** : emails ajoutés par un gestionnaire avant que le locuteur ait un compte ; convertis en invitations par trigger à la création du `speaker_profiles`.
+**project_consents** : accord d'un locuteur au texte `projects.consent_text` quand `projects.consent_required` ; `submit-recording` refuse sans lui (`consent_required`).
+Heures : RPC `project_hours_stats(project_id)` (projet) et `my_project_hours()` (locuteur) — même règle « validé » que l'export.
+
 ## Écrire dans `recordings` — aucune policy d'écriture
 
 La table `recordings` n'expose **que des policies SELECT** (migrations 002 et 018). Ni le client ni le locuteur ne peuvent faire d'`UPDATE`, `INSERT` ou `DELETE` via PostgREST. Toute écriture passe donc par :
@@ -164,13 +172,13 @@ Corollaire : un redo (`submit-recording`) fait un `upsert` sur `(project_id, phr
 
 Les trois buckets privés ne sont accessibles que par URL signée.
 
-## Edge Functions (23)
+## Edge Functions (24)
 
 Toutes suivent le même contrat : réponse JSON `{ data }` ou `{ error }`, CORS via `_shared/cors.ts`, erreurs loguées avec `console.error`, messages d'erreur en français.
 
 **Enregistrement** : `get-session`, `submit-recording`, `get-recording-status`, `submit-validation`
 **Phrases & IA** : `upload-phrases`, `generate-subtopics-plan`, `generate-subtopic-phrases`, `import-document-translate`
-**Recrutement** : `invite-speaker`, `invite-speaker-bulk`, `cancel-invitation`, `remind-invitation`, `accept-project`
+**Recrutement** : `invite-speaker`, `invite-speaker-bulk`, `add-project-speakers` (par email, en lot), `cancel-invitation`, `remind-invitation`, `accept-project`
 **Argent** : `request-withdrawal`
 **Revue client** : la RPC SQL `review_recording` (pas une Edge Function)
 **Compte** : `delete-account`, `request-access`
