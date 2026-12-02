@@ -860,7 +860,7 @@ function ApiSection() {
           <div className="flex gap-5 mt-6 flex-wrap">
             {[
               { n: 'LJSpeech', d: 'wavs/ + metadata.csv' },
-              { n: 'HuggingFace', d: 'parquet + audio/' },
+              { n: 'HuggingFace', d: 'audio/ + metadata.jsonl' },
               { n: 'CSV + WAV', d: 'plain · custom' },
             ].map((x, i) => (
               <div key={i}>

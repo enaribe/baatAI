@@ -219,9 +219,9 @@ export function RecordingList({ recordings, phrases, sessions, onReviewed }: Rec
                 {/* Audio */}
                 <div className="hidden lg:block">
                   {recording.processed_storage_path ? (
-                    <SignedAudioPlayer storagePath={recording.processed_storage_path} bucket="audio-processed" />
+                    <SignedAudioPlayer storagePath={recording.processed_storage_path} bucket="audio-processed" duration={recording.duration_seconds} />
                   ) : recording.raw_storage_path ? (
-                    <SignedAudioPlayer storagePath={recording.raw_storage_path} bucket="audio-raw" />
+                    <SignedAudioPlayer storagePath={recording.raw_storage_path} bucket="audio-raw" duration={recording.duration_seconds} />
                   ) : (
                     <span className="text-[12px] text-[#3e3e44]">—</span>
                   )}
@@ -303,7 +303,14 @@ function StatusCell({ recording, reasons }: { recording: Recording; reasons: str
 
 /* ---------- SignedAudioPlayer ---------- */
 
-function SignedAudioPlayer({ storagePath, bucket }: { storagePath: string; bucket: string }) {
+interface SignedAudioPlayerProps {
+  storagePath: string
+  bucket: string
+  /** Durée connue en base : affichée sans télécharger le fichier. */
+  duration: number | null
+}
+
+function SignedAudioPlayer({ storagePath, bucket, duration }: SignedAudioPlayerProps) {
   const [url, setUrl] = useState<string | null>(null)
 
   useEffect(() => {
@@ -318,7 +325,7 @@ function SignedAudioPlayer({ storagePath, bucket }: { storagePath: string; bucke
   }, [storagePath, bucket])
 
   if (!url) return <span className="text-[12px] text-[#3e3e44]">—</span>
-  return <AudioPlayer src={url} className="justify-end" />
+  return <AudioPlayer src={url} className="justify-end" knownDuration={duration ?? undefined} />
 }
 
 /* ---------- Helpers ---------- */

@@ -109,7 +109,7 @@ supabase/
 
 **recording_sessions** : id, project_id, speaker_id (nullable), token (UNIQUE, 32 bytes hex), speaker_name, speaker_metadata (JSONB), status, total_recorded, expires_at (+30j).
 
-**recordings** : id, session_id, project_id, phrase_id, raw_storage_path, processed_storage_path, duration_seconds, file_size_bytes, processing_status (pending/processing/completed/failed), is_valid, snr_db, clipping_pct, silence_ratio, dnsmos (016), métriques d'énergie (015), rejection_reasons (TEXT[]), qc_profile_used.
+**recordings** : id, session_id, project_id, phrase_id, raw_storage_path, processed_storage_path, duration_seconds, file_size_bytes, processing_status (pending/processing/completed/failed), is_valid, snr_db, clipping_pct, silence_ratio, mos_* (016, colonnes DNSMOS jamais remplies : le serveur ne calcule pas de DNSMOS), métriques d'énergie (015), rejection_reasons (TEXT[]), qc_profile_used.
 
 **phrase_claims** : réservation d'une phrase par un locuteur pour éviter que deux locuteurs enregistrent la même (file d'attente dynamique, migration 057).
 
@@ -192,9 +192,12 @@ Toutes suivent le même contrat : réponse JSON `{ data }` ou `{ error }`, CORS 
 Les webhooks passent par `pg_net` et sont **signés en HMAC** (migration 037). Le secret vit dans une fonction SQL `_webhook_hmac_secret()`. La communication avec le serveur Python ne part **jamais** du frontend.
 
 ## Contrat avec le serveur Python
-Géré par le data scientist, hébergé sur Railway. Il reçoit les webhooks et UPDATE directement `recordings` : processed_storage_path, processing_status, is_valid, snr_db, clipping_pct, silence_ratio, dnsmos, rejection_reasons, qc_profile_used, duration_seconds, processed_at. Le frontend écoute ces changements via Supabase Realtime (`use-realtime-recordings`).
+Dépôt séparé `baat-ia-server` (son `CLAUDE.md` détaille le contrat), hébergé sur Railway. Il reçoit les webhooks et UPDATE directement `recordings` : processed_storage_path, processing_status, is_valid, snr_db, clipping_pct, silence_ratio, speech_energy, dc_offset, rejection_reasons, qc_profile_used, duration_seconds, processed_at. Le frontend écoute ces changements via Supabase Realtime (`use-realtime-recordings`).
 
-Les `rejection_reasons` arrivent en anglais → traduites par `src/lib/qc-translations.ts`.
+- `rejection_reasons` ne contient que des codes (`low_snr`, `processing_error`…) traduits par `src/lib/qc-translations.ts`. **Un code ajouté côté serveur s'ajoute aussi dans ce fichier.**
+- `QC_ENFORCE=false` (variable Railway) : le serveur mesure sans rejeter, `is_valid` reste NULL. Seul le consensus des pairs passe alors `is_valid` à vrai — et déclenche le paiement du locuteur.
+- Export : `is_valid = true` et `client_review` différent de `rejected`, paginé (Supabase plafonne à 1000 lignes). Remplit `total_segments`, `total_duration_seconds`, `file_size_bytes`. Métadonnées locuteur lues dans `speaker_profiles`.
+- `snr_db` est une estimation heuristique, pas un SNR mesuré.
 
 Fiabilité : retry automatique des enregistrements bloqués (`auto_retry_stuck_recordings`, migration 040) et surveillance (`health_check_critical`, `health_daily_digest`, migration 039).
 

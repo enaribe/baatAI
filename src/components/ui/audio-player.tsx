@@ -10,9 +10,16 @@ interface AudioPlayerProps {
    * tant que le fichier n'a pas été parcouru en entier.
    */
   knownDuration?: number
+  /**
+   * Défaut `none` : rien n'est téléchargé avant le clic sur lecture. Une liste
+   * d'URL distantes en `auto` télécharge tous les fichiers à chaque affichage
+   * (c'est ce qui a épuisé le quota d'egress Supabase). `auto` est réservé aux
+   * blobs locaux, déjà en mémoire.
+   */
+  preload?: 'none' | 'metadata' | 'auto'
 }
 
-export function AudioPlayer({ src, className = '', knownDuration }: AudioPlayerProps) {
+export function AudioPlayer({ src, className = '', knownDuration, preload = 'none' }: AudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null)
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -99,10 +106,7 @@ export function AudioPlayer({ src, className = '', knownDuration }: AudioPlayerP
 
   return (
     <div className={`inline-flex items-center gap-2.5 ${className}`}>
-      {/* preload="auto" : le blob est déjà en mémoire, rien à télécharger.
-          Avec "metadata", Chrome parcourt le WebM entier pour trouver sa durée
-          et la lecture ne démarre qu'après ce scan. */}
-      <audio ref={audioRef} src={src} preload="auto" />
+      <audio ref={audioRef} src={src} preload={preload} />
 
       <button
         onClick={togglePlay}

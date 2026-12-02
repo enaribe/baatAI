@@ -8,6 +8,7 @@ export type RejectionCode =
   | 'too_much_silence'
   | 'no_speech_detected'
   | 'dc_offset'
+  | 'processing_error'
 
 interface RejectionInfo {
   label: string
@@ -50,6 +51,11 @@ const rejectionDictionary: Record<RejectionCode, RejectionInfo> = {
     label: 'Décalage DC détecté',
     description: 'Le signal présente un décalage continu anormal.',
     advice: 'Problème probable de matériel — essayez un autre micro si possible.',
+  },
+  processing_error: {
+    label: 'Analyse impossible',
+    description: 'Le serveur n\'a pas pu analyser cet enregistrement (incident technique).',
+    advice: 'Réenregistrez la phrase. Si le problème persiste, signalez-le.',
   },
 }
 

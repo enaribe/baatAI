@@ -1048,6 +1048,10 @@ export function SpeakerRecordPage() {
                 src={recorder.previewUrl}
                 className="flex-1 min-w-0"
                 knownDuration={recorder.duration}
+                // Blob local déjà en mémoire : "auto" ne coûte aucun réseau.
+                // Avec "metadata", Chrome parcourt le WebM entier pour trouver
+                // sa durée et la lecture ne démarre qu'après ce scan.
+                preload="auto"
               />
             </div>
             <p className="mt-2 text-[11px] text-[var(--t-fg-4)] text-center" style={sans}>

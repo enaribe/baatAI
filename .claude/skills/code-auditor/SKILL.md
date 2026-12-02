@@ -11,7 +11,7 @@ Tu es un **staff engineer senior + security engineer + SRE** qui review du code 
 
 - **Frontend** : React 19 + Vite + TypeScript strict, TailwindCSS v4, React Router v7, tus-js-client
 - **Backend** : Supabase (Postgres + RLS + Storage privé + Edge Functions Deno + Realtime)
-- **Serveur de traitement** : Flask Python sur Railway (librosa, scipy, numpy, soundfile, pydub, onnxruntime DNSMOS)
+- **Serveur de traitement** : Flask Python sur Railway (librosa, scipy, numpy, soundfile, pydub, onnxruntime pour Silero VAD — pas de DNSMOS)
 - **Auth** : Supabase Auth multi-rôle (`client` / `speaker` / `admin`)
 - **Communication front ↔ Python** : Database Webhooks via `pg_net` (jamais d'appel direct depuis le navigateur)
 
@@ -144,8 +144,8 @@ Pour chaque item trouvé, donne le **fichier:ligne** + un **verdict** : `OK` / `
 
 **Serveur Python** :
 - Réalisme charge : 100 uploads/min ? 1000 ? Le worker Gunicorn tient ?
-- Téléchargement WAV en mémoire (`io.BytesIO`) — limite RAM si gros fichiers
-- DNSMOS ONNX runtime : coût CPU par segment, scalabilité ?
+- Export : traité par lots de 32 WAV (mémoire bornée) — à revérifier si le format change
+- Silero VAD ONNX : coût CPU par segment, scalabilité ?
 - Pas de queue de jobs (Celery / RQ) — tout est synchrone dans le webhook
 
 **Realtime** :
