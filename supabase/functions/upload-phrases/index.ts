@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { canManage, getProjectRole } from "../_shared/project-access.ts";
 import { buildCorsHeaders, handlePreflight } from "../_shared/cors.ts";
 
 Deno.serve(async (req) => {
@@ -116,7 +117,7 @@ Deno.serve(async (req) => {
       );
     }
 
-    if (project.owner_id !== user.id) {
+    if (!canManage(await getProjectRole(supabase, projectId, user.id))) {
       return new Response(
         JSON.stringify({ error: "Accès refusé à ce projet" }),
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },

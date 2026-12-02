@@ -29,10 +29,20 @@ export function useProjects(): UseProjectsReturn {
     setError(null)
 
     try {
+      // Projets possédés + projets gérés (gestionnaire, migration 060). On ne
+      // s'appuie pas sur la seule RLS : un admin verrait tous les projets.
+      const { data: memberRows, error: membersError } = await (supabase
+        .from('project_members')
+        .select('project_id')
+        .eq('user_id', user.id) as unknown as Promise<{ data: { project_id: string }[] | null; error: { message: string } | null }>)
+      if (membersError) throw membersError
+      const managedIds = (memberRows ?? []).map((m) => m.project_id)
+
+      const ownerFilter = `owner_id.eq.${user.id}`
       const { data: projectsData, error: projectsError } = await supabase
         .from('projects')
         .select('*')
-        .eq('owner_id', user.id)
+        .or(managedIds.length ? `${ownerFilter},id.in.(${managedIds.join(',')})` : ownerFilter)
         .order('created_at', { ascending: false })
 
       if (projectsError) throw projectsError

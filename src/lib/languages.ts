@@ -4,8 +4,11 @@ export interface LanguageDefinition {
 }
 
 export const LANGUAGES: Record<string, LanguageDefinition> = {
-  wol: { label: 'Wolof', dialects: ['Dakar', 'Saint-Louis', 'Thiès', 'Kaolack', 'Ziguinchor', 'Touba'] },
-  pul: { label: 'Pulaar', dialects: ['Fouta Toro', 'Toucouleur', 'Peul du Sud', 'Kolda', 'Matam'] },
+  // Wolof et pulaar : variétés régionales du projet BAAT (quotas de diversité).
+  // Valeur stockée = nom court ; les anciennes valeurs (Thiès, Matam…) restent
+  // valides dans les profils existants et dans les exports.
+  wol: { label: 'Wolof', dialects: ['Dakar', 'Cayor', 'Baol', 'Djolof', 'Saint-Louis', 'Saloum', 'Gambie'] },
+  pul: { label: 'Pulaar', dialects: ['Fouta Toro', 'Ferlo', 'Boundou', 'Fuladu', 'Mauritanie'] },
   srr: { label: 'Sereer', dialects: ['Sine', 'Ndut', 'Saafi', 'Non', 'Fatick', 'Thiès'] },
   bam: { label: 'Bambara', dialects: ['Standard', 'Bamako', 'Ségou', 'Sikasso', 'Mopti'] },
   dyu: { label: 'Dioula', dialects: ['Standard', 'Bouaké', 'Abidjan'] },

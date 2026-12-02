@@ -11,6 +11,7 @@
 //   - Rate limit : 5 imports/heure/utilisateur
 
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { canManage, getProjectRole } from "../_shared/project-access.ts";
 import { buildCorsHeaders, handlePreflight } from "../_shared/cors.ts";
 import { checkRateLimitDB } from "../_shared/rate-limit-db.ts";
 import { callGeminiJSON, callWithRetry, runWithConcurrency } from "../_shared/gemini.ts";
@@ -283,7 +284,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Projet introuvable" }, 404, corsHeaders);
     }
     const projectRow = project as ProjectRow;
-    if (projectRow.owner_id !== user.id) {
+    if (!canManage(await getProjectRole(supabase, projectRow.id, user.id))) {
       return jsonResponse({ error: "Accès refusé à ce projet" }, 403, corsHeaders);
     }
 

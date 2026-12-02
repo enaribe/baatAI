@@ -99,8 +99,66 @@ export interface Project {
   age_min: number | null
   age_max: number | null
   funding_source: string | null
+  // Consentement exigé avant d'enregistrer (migration 061)
+  consent_required: boolean
+  consent_text: string | null
   created_at: string
   updated_at: string
+}
+
+/** Droits de l'utilisateur sur un projet (miroir de _shared/project-access.ts). */
+export type ProjectRole = 'owner' | 'manager' | 'admin'
+
+/** Gestionnaire d'un projet (ex. association), renvoyé par list_project_managers. */
+export interface ProjectManager {
+  user_id: string
+  label: string | null
+  full_name: string | null
+  email: string
+  created_at: string
+}
+
+export interface PendingSpeaker {
+  project_id: string
+  email: string
+  added_by: string | null
+  created_at: string
+}
+
+/** Heures enregistrées / validées (project_hours_stats, migration 061). */
+export interface HoursBucket {
+  speakers: number
+  recorded_seconds: number
+  validated_seconds: number
+}
+
+export interface ProjectHoursStats {
+  totals: {
+    recorded_seconds: number
+    validated_seconds: number
+    recordings: number
+    validated_recordings: number
+    speakers: number
+  }
+  by_speaker: {
+    speaker_id: string | null
+    full_name: string
+    gender: string
+    region: string
+    recorded_seconds: number
+    validated_seconds: number
+    recordings: number
+  }[]
+  by_gender: (HoursBucket & { gender: string })[]
+  by_region: (HoursBucket & { region: string })[]
+}
+
+export interface MyProjectHours {
+  project_id: string
+  project_name: string
+  recorded_seconds: number
+  validated_seconds: number
+  recordings: number
 }
 
 export interface Phrase {

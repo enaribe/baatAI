@@ -91,6 +91,32 @@ Deno.serve(async (req) => {
     }
 
 
+    // 1c. Consentement exigé par le projet (ex. publication en licence ouverte).
+    //     Code stable "consent_required" : le front ouvre la fenêtre de consentement.
+    if (session.speaker_id) {
+      const { data: projectConsent } = await supabase
+        .from("projects")
+        .select("consent_required")
+        .eq("id", session.project_id)
+        .single();
+
+      if (projectConsent?.consent_required) {
+        const { data: consent } = await supabase
+          .from("project_consents")
+          .select("project_id")
+          .eq("project_id", session.project_id)
+          .eq("speaker_id", session.speaker_id)
+          .maybeSingle();
+
+        if (!consent) {
+          return new Response(
+            JSON.stringify({ error: "consent_required" }),
+            { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+          );
+        }
+      }
+    }
+
     // 2. Validate that phrase belongs to the project
     const { data: phrase, error: phraseError } = await supabase
       .from("phrases")

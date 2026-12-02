@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Settings, Save, Loader2, Check, Globe, Lock, Wallet, Users, Languages, Info } from 'lucide-react'
+import { Settings, Save, Loader2, Check, Globe, Lock, Wallet, Users, Languages, Info, ShieldCheck } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useToast } from '../hooks/use-toast'
 import { Button } from './ui/button'
@@ -46,6 +46,8 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
   const [ageMin, setAgeMin] = useState<string>(project.age_min != null ? String(project.age_min) : '')
   const [ageMax, setAgeMax] = useState<string>(project.age_max != null ? String(project.age_max) : '')
   const [fundingSource, setFundingSource] = useState(project.funding_source ?? '')
+  const [consentRequired, setConsentRequired] = useState(project.consent_required)
+  const [consentText, setConsentText] = useState(project.consent_text ?? '')
 
   const [saving, setSaving] = useState(false)
   const [rateError, setRateError] = useState('')
@@ -54,7 +56,7 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
   useEffect(() => { setDirty(true) }, [
     name, description, usageType, isPublic, isVolunteer, rateInput,
     requiredLanguages, requiredGender, minSpeakers, maxSpeakers,
-    ageMin, ageMax, fundingSource,
+    ageMin, ageMax, fundingSource, consentRequired, consentText,
   ])
 
   // Reset dirty au premier render
@@ -78,6 +80,10 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
       notify({ variant: 'error', title: 'Erreur', message: 'Le nom du projet est requis.' })
       return
     }
+    if (consentRequired && !consentText.trim()) {
+      notify({ variant: 'error', title: 'Erreur', message: 'Rédigez le texte que les locuteurs devront accepter.' })
+      return
+    }
 
     setSaving(true)
     setRateError('')
@@ -97,6 +103,8 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
         age_min: ageMin ? parseInt(ageMin, 10) : null,
         age_max: ageMax ? parseInt(ageMax, 10) : null,
         funding_source: fundingSource.trim() || null,
+        consent_required: consentRequired,
+        consent_text: consentText.trim() || null,
       } as unknown as never)
       .eq('id', project.id) as unknown as Promise<{ error: { message: string } | null }>)
 
@@ -113,7 +121,7 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
   }, [
     rateValid, name, description, usageType, isPublic, rateValue, requiredLanguages,
     requiredGender, minSpeakers, maxSpeakers, ageMin, ageMax, fundingSource,
-    project.id, notify, onUpdated,
+    consentRequired, consentText, project.id, notify, onUpdated,
   ])
 
   return (
@@ -300,6 +308,33 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
       </Section>
 
       {/* Section : Nombre de locuteurs */}
+      <Section icon={<ShieldCheck className="w-4 h-4" />} title="Consentement des locuteurs">
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={consentRequired}
+            onChange={(e) => setConsentRequired(e.target.checked)}
+            className="mt-0.5 w-4 h-4 accent-[#5e6ad2]"
+          />
+          <span className="text-sm text-sand-700 dark:text-sand-300">
+            Exiger l'accord de chaque locuteur avant son premier enregistrement
+            <span className="block text-xs text-sand-500 dark:text-sand-400 mt-0.5">
+              Indispensable si les enregistrements sont publiés en licence ouverte. Le texte accepté et sa date sont conservés comme preuve.
+            </span>
+          </span>
+        </label>
+        {consentRequired && (
+          <Textarea
+            label="Texte à accepter"
+            value={consentText}
+            onChange={(e) => setConsentText(e.target.value)}
+            rows={5}
+            maxLength={4000}
+            placeholder="Ex. : J'accepte que mes enregistrements soient publiés sous licence ouverte (Apache 2.0) et utilisés pour entraîner des systèmes de reconnaissance et de synthèse vocale, y compris pour reproduire une voix."
+          />
+        )}
+      </Section>
+
       <Section icon={<Users className="w-4 h-4" />} title="Nombre de locuteurs">
         <p className="text-xs text-sand-500 dark:text-sand-400 -mt-2 mb-1">
           Bornes du projet (optionnel). Dépasser le maximum bloque de nouvelles invitations.

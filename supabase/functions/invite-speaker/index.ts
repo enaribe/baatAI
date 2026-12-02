@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { canManage, getProjectRole } from '../_shared/project-access.ts'
 import { buildCorsHeaders, handlePreflight } from '../_shared/cors.ts'
 
 Deno.serve(async (req) => {
@@ -57,7 +58,7 @@ Deno.serve(async (req) => {
       .single()
 
     if (!project) return json({ error: 'Projet introuvable' }, 404)
-    if (project.owner_id !== user.id && profile.role !== 'admin') {
+    if (!canManage(await getProjectRole(admin, project.id, user.id))) {
       return json({ error: 'Accès interdit' }, 403)
     }
 

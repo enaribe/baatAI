@@ -13,6 +13,7 @@ import { supabase } from '../lib/supabase'
 import { Waveform } from '../components/ui/waveform'
 import { AudioPlayer } from '../components/ui/audio-player'
 import { SpeakerRecordingDetailModal } from '../components/speaker-recording-detail-modal'
+import { ConsentModal } from '../components/consent-modal'
 import type { Phrase } from '../types/database'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -88,6 +89,43 @@ export function SpeakerRecordPage() {
   const [unseenRejections, setUnseenRejections] = useState(0)
   const [todayEarnings, setTodayEarnings] = useState(0)
   const [detailModal, setDetailModal] = useState<{ phrase: Phrase; recordingId: string } | null>(null)
+  // Texte de consentement à accepter avant d'enregistrer (null = rien à accepter).
+  const [pendingConsent, setPendingConsent] = useState<string | null>(null)
+
+  const loadConsent = useCallback(async (projectId: string) => {
+    if (!user) return
+    try {
+      const [{ data: proj, error: projErr }, { data: given, error: givenErr }] = await Promise.all([
+        supabase.from('projects').select('consent_required, consent_text').eq('id', projectId)
+          .single() as unknown as Promise<{ data: { consent_required: boolean; consent_text: string | null } | null; error: { message: string } | null }>,
+        supabase.from('project_consents').select('project_id').eq('project_id', projectId).eq('speaker_id', user.id)
+          .maybeSingle() as unknown as Promise<{ data: { project_id: string } | null; error: { message: string } | null }>,
+      ])
+      if (projErr) throw new Error(projErr.message)
+      if (givenErr) throw new Error(givenErr.message)
+      setPendingConsent(proj?.consent_required && !given ? (proj.consent_text ?? '') : null)
+    } catch (err) {
+      console.error('loadConsent error:', err)
+    }
+  }, [user])
+
+  const handleAcceptConsent = useCallback(async () => {
+    const projectId = sessionDataRef.current?.session.project_id
+    if (!projectId) return
+    const { data, error } = await (supabase.rpc('give_project_consent', { p_project_id: projectId }) as unknown as Promise<{
+      data: { success?: boolean; error?: string } | null; error: { message: string } | null
+    }>)
+    if (error || data?.error) {
+      setUploadError(data?.error ?? error?.message ?? 'Impossible d\'enregistrer votre accord')
+      return
+    }
+    setPendingConsent(null)
+    setUploadError('')
+  }, [])
+
+  useEffect(() => {
+    if (sessionData?.session.project_id) loadConsent(sessionData.session.project_id)
+  }, [sessionData?.session.project_id, loadConsent])
 
   const pendingChecks = useRef<{ recordingId: string; phraseId: string }[]>([])
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -355,6 +393,14 @@ export function SpeakerRecordPage() {
         error?: string
       }
 
+      // 403 consent_required : le projet exige un accord pas encore donné.
+      // L'enregistrement reste en mémoire : il partira après acceptation.
+      if (res.status === 403 && json.error === 'consent_required') {
+        await loadConsent(sessionData.session.project_id)
+        setUploadError('Acceptez les conditions du projet, puis renvoyez cet enregistrement.')
+        return
+      }
+
       // 409 : phrase reprise par un autre locuteur (claim expiré). On la retire.
       if (res.status === 409 || json.error === 'phrase_already_recorded') {
         const takenId = currentPhrase.id
@@ -425,7 +471,7 @@ export function SpeakerRecordPage() {
     // En cas d'échec, le `return` du catch le préserve pour permettre un renvoi
     // sans réenregistrer — précieux sur une connexion instable.
     recorder.discard()
-  }, [currentPhrase, sessionData, recorder, supabaseUrl, supabaseAnonKey, phrases, currentIndex, phraseStatuses])
+  }, [currentPhrase, sessionData, recorder, supabaseUrl, supabaseAnonKey, phrases, currentIndex, phraseStatuses, loadConsent])
 
   useEffect(() => {
     if (view !== 'record') return
@@ -772,6 +818,14 @@ export function SpeakerRecordPage() {
 
   return (
     <div className="h-dvh flex flex-col bg-[var(--t-bg)] text-[var(--t-fg)] overflow-hidden select-none">
+      {pendingConsent !== null && sessionData && (
+        <ConsentModal
+          projectName={sessionData.project.name}
+          consentText={pendingConsent}
+          onAccept={handleAcceptConsent}
+          onLeave={() => navigate('/speaker/dashboard')}
+        />
+      )}
       {/* Top bar */}
       <header className="flex items-center gap-3 h-[52px] px-5 border-b border-[var(--t-surface-active)] shrink-0">
         <button

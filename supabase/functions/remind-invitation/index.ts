@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { canManage, getProjectRole } from '../_shared/project-access.ts'
 import { buildCorsHeaders, handlePreflight } from '../_shared/cors.ts'
 
 const REMIND_COOLDOWN_HOURS = 7 * 24
@@ -66,7 +67,7 @@ Deno.serve(async (req) => {
       }
 
     if (!inv) return json({ error: 'Invitation introuvable' }, 404)
-    if (inv.projects.owner_id !== user.id && profile.role !== 'admin') {
+    if (!canManage(await getProjectRole(admin, inv.project_id, user.id))) {
       return json({ error: 'Accès interdit' }, 403)
     }
     if (inv.status !== 'pending') {

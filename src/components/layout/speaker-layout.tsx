@@ -53,7 +53,13 @@ export function SpeakerLayout({ children }: SpeakerLayoutProps) {
     .join('')
     .toUpperCase() || '?'
 
-  const balanceDisplay = profile
+  // Projets payés hors plateforme (ex. BAAT : les associations rémunèrent leurs
+  // membres) : un locuteur qui n'a jamais rien gagné dans l'app ne voit ni
+  // l'onglet gains ni un solde à 0 FCFA, qui laisserait croire qu'il n'est pas payé.
+  const hasEarnings = !!profile && (profile.total_earned_fcfa > 0 || profile.wallet_balance_fcfa > 0)
+  const visibleNavItems = navItems.filter((item) => item.to !== '/speaker/wallet' || hasEarnings)
+
+  const balanceDisplay = profile && hasEarnings
     ? new Intl.NumberFormat('fr-SN').format(profile.wallet_balance_fcfa) + ' FCFA'
     : null
 
@@ -80,7 +86,7 @@ export function SpeakerLayout({ children }: SpeakerLayoutProps) {
           >
             Navigation
           </p>
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon
             const showBadge = 'showUnread' in item && item.showUnread && unreadCount > 0
             return (
@@ -244,7 +250,7 @@ export function SpeakerLayout({ children }: SpeakerLayoutProps) {
       {/* Mobile bottom nav */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--t-topbar-bg)] backdrop-blur-lg border-t border-[var(--t-surface-active)]">
         <div className="flex items-center justify-around h-16 px-1">
-          {navItems
+          {visibleNavItems
             .filter((i) => i.to !== '/speaker/notifications')
             .map(({ to, icon: Icon, label }) => (
               <NavLink

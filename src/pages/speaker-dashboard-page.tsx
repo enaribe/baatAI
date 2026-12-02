@@ -9,6 +9,8 @@ import { useSpeakerProfile } from '../hooks/use-speaker-profile'
 import { useSpeakerActiveProjects, type ActiveSpeakerProject } from '../hooks/use-speaker-active-projects'
 import { useSpeakerInvitations } from '../hooks/use-speaker-invitations'
 import { useCountUp } from '../hooks/use-count-up'
+import { useMyHours } from '../hooks/use-my-hours'
+import { formatHours } from '../lib/format-hours'
 import { StaticWaveform } from '../components/ui/static-waveform'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -21,6 +23,7 @@ export function SpeakerDashboardPage() {
   const { profile } = useSpeakerProfile(user?.id)
   const { projects: activeProjects, loading: projectsLoading } = useSpeakerActiveProjects(user?.id)
   const { invitations } = useSpeakerInvitations(user?.id)
+  const { hours } = useMyHours()
 
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     if (typeof window === 'undefined') return 'grid'
@@ -34,6 +37,12 @@ export function SpeakerDashboardPage() {
   const balance = useCountUp(profile?.wallet_balance_fcfa ?? 0)
   const totalValidated = useCountUp(profile?.total_validated ?? 0)
   const reliabilityPct = useCountUp(Math.round((profile?.reliability_score ?? 1) * 100))
+
+  // Projets payés hors plateforme (ex. BAAT) : le locuteur suit ses heures,
+  // pas un solde à 0 FCFA (cf. speaker-layout).
+  const hasEarnings = !!profile && (profile.total_earned_fcfa > 0 || profile.wallet_balance_fcfa > 0)
+  const recordedSeconds = hours.reduce((sum, h) => sum + h.recorded_seconds, 0)
+  const validatedSeconds = hours.reduce((sum, h) => sum + h.validated_seconds, 0)
 
   const pendingInvitations = invitations.filter((i) => i.status === 'pending')
   const firstName = (user?.user_metadata?.full_name as string | undefined)?.split(' ')[0] ?? 'Locuteur'
@@ -60,11 +69,27 @@ export function SpeakerDashboardPage() {
         </p>
 
         <div className="mt-5 flex items-center gap-6 flex-wrap">
-          <StatInline
-            label="solde"
-            value={new Intl.NumberFormat('fr-SN').format(balance) + ' FCFA'}
-            icon={<TrendingUp className="w-3 h-3" strokeWidth={2} />}
-          />
+          {hasEarnings ? (
+            <StatInline
+              label="solde"
+              value={new Intl.NumberFormat('fr-SN').format(balance) + ' FCFA'}
+              icon={<TrendingUp className="w-3 h-3" strokeWidth={2} />}
+            />
+          ) : (
+            <>
+              <StatInline
+                label="enregistrées"
+                value={formatHours(recordedSeconds)}
+                icon={<Clock className="w-3 h-3" strokeWidth={2} />}
+              />
+              <StatSep />
+              <StatInline
+                label="validées"
+                value={formatHours(validatedSeconds)}
+                icon={<TrendingUp className="w-3 h-3" strokeWidth={2} />}
+              />
+            </>
+          )}
           <StatSep />
           <StatInline
             label="validés"

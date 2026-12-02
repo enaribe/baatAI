@@ -3,7 +3,7 @@ import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, FileText, Users, Mic, Package, Loader2, UserPlus, Settings,
   Circle, CircleCheck, CircleDashed, Clock, Archive, Trash2, AlertTriangle,
-  MoreHorizontal, Star, ChevronDown, ChevronRight,
+  MoreHorizontal, Star, ChevronDown, ChevronRight, Timer, Contact,
 } from 'lucide-react'
 import { useProject } from '../hooks/use-project'
 import { useRealtimeRecordings } from '../hooks/use-realtime-recordings'
@@ -22,12 +22,19 @@ import { ProjectSettingsPanel } from '../components/project-settings-panel'
 import { SubtopicsPanel } from '../components/subtopics-panel'
 import { ImportDocumentPanel } from '../components/import-document-panel'
 import { PhrasesQuotaBanner } from '../components/phrases-quota-banner'
+import { ProjectHoursPanel } from '../components/project-hours-panel'
+import { ProjectMembersPanel } from '../components/project-members-panel'
+import { useProjectRole, isOwnerLevel } from '../hooks/use-project-role'
 import type { ProjectStatus } from '../types/database'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
 const mono = { fontFamily: 'var(--font-mono)' }
 
-type Tab = 'phrases' | 'sessions' | 'recordings' | 'exports' | 'recruitment' | 'settings'
+type Tab = 'phrases' | 'sessions' | 'recordings' | 'hours' | 'members' | 'exports' | 'recruitment' | 'settings'
+
+// Onglets réservés au propriétaire (et à l'admin) : un gestionnaire ne livre
+// pas le dataset et ne modifie pas le projet (migration 060).
+const OWNER_ONLY_TABS: Tab[] = ['exports', 'settings']
 
 const statusIconMap: Record<ProjectStatus, { Icon: typeof Circle; color: string; label: string }> = {
   draft: { Icon: CircleDashed, color: '#62666d', label: 'Brouillon' },
@@ -45,6 +52,8 @@ export function ProjectPage() {
   // Hisser useSubtopics ici plutôt que dans 2 enfants (panel + bandeau) :
   // évite double fetch + double channel Realtime sur la même donnée.
   const { subtopics, loading: subtopicsLoading, refetch: refetchSubtopics } = useSubtopics(id)
+  const projectRole = useProjectRole(project)
+  const ownerLevel = isOwnerLevel(projectRole)
   const initialTab = (searchParams.get('tab') as Tab | null) ?? 'phrases'
   const [activeTab, setActiveTab] = useState<Tab>(initialTab)
   const [showDeleteModal, setShowDeleteModal] = useState(false)
@@ -146,14 +155,18 @@ export function ProjectPage() {
     month: 'short',
   })
 
-  const tabs: { key: Tab; label: string; count?: number; icon: typeof FileText }[] = [
+  const allTabs: { key: Tab; label: string; count?: number; icon: typeof FileText }[] = [
     { key: 'phrases', label: 'Phrases', count: totalPhrases, icon: FileText },
     { key: 'sessions', label: 'Sessions', count: sessions.length, icon: Users },
     { key: 'recordings', label: 'Enregistrements', count: totalRecordings, icon: Mic },
+    { key: 'hours', label: 'Heures', icon: Timer },
+    { key: 'members', label: 'Membres', icon: Contact },
     { key: 'exports', label: 'Exports', count: exports.length, icon: Package },
     { key: 'recruitment', label: 'Recrutement', icon: UserPlus },
     { key: 'settings', label: 'Paramètres', icon: Settings },
   ]
+  const tabs = ownerLevel ? allTabs : allTabs.filter((t) => !OWNER_ONLY_TABS.includes(t.key))
+  const currentTab: Tab = tabs.some((t) => t.key === activeTab) ? activeTab : 'phrases'
 
   return (
     <div className="min-h-screen">
@@ -183,7 +196,7 @@ export function ProjectPage() {
         </button>
 
         <div className="ml-auto flex items-center gap-1.5">
-          <button
+          {ownerLevel && <button
             onClick={() => setShowDeleteModal(true)}
             className="inline-flex items-center gap-1 h-[28px] px-2.5 text-[12px] rounded-md transition-colors"
             style={{
@@ -204,7 +217,7 @@ export function ProjectPage() {
           >
             <Trash2 className="w-3 h-3" strokeWidth={1.75} />
             Supprimer
-          </button>
+          </button>}
           <button className="w-[28px] h-[28px] flex items-center justify-center rounded-md text-[#8a8f98] hover:text-[#f7f8f8] hover:bg-[rgba(255,255,255,0.04)] transition-colors">
             <MoreHorizontal className="w-[13px] h-[13px]" strokeWidth={1.75} />
           </button>
@@ -294,7 +307,7 @@ export function ProjectPage() {
       {/* Tabs bar */}
       <div className="flex items-center gap-0.5 px-5 lg:px-8 border-b border-[rgba(255,255,255,0.05)] overflow-x-auto">
         {tabs.map(({ key, label, count, icon: Icon }) => {
-          const on = activeTab === key
+          const on = currentTab === key
           return (
             <button
               key={key}
@@ -326,7 +339,7 @@ export function ProjectPage() {
 
       {/* Tab content */}
       <div className="p-5 lg:p-8 animate-fade-in-up">
-        {activeTab === 'phrases' && (
+        {currentTab === 'phrases' && (
           <div className="flex flex-col gap-6">
             <PhrasesQuotaBanner subtopics={subtopics} validatedPhrasesCount={totalPhrases} />
             <ImportDocumentPanel
@@ -356,7 +369,7 @@ export function ProjectPage() {
             </CollapsibleBlock>
           </div>
         )}
-        {activeTab === 'sessions' && (
+        {currentTab === 'sessions' && (
           <SessionList
             sessions={sessions}
             projectId={project.id}
@@ -365,10 +378,10 @@ export function ProjectPage() {
             onSessionDeleted={refetch}
           />
         )}
-        {activeTab === 'recordings' && (
+        {currentTab === 'recordings' && (
           <RecordingList recordings={recordings} phrases={phrases} sessions={sessions} onReviewed={refetch} />
         )}
-        {activeTab === 'exports' && (
+        {currentTab === 'exports' && (
           <ExportPanel
             projectId={project.id}
             exports={exports}
@@ -376,8 +389,10 @@ export function ProjectPage() {
             validRecordingsCount={validRecordings}
           />
         )}
-        {activeTab === 'recruitment' && <RecruitmentPanel projectId={project.id} />}
-        {activeTab === 'settings' && <ProjectSettingsPanel project={project} onUpdated={refetch} />}
+        {currentTab === 'hours' && <ProjectHoursPanel projectId={project.id} />}
+        {currentTab === 'members' && projectRole && <ProjectMembersPanel projectId={project.id} role={projectRole} />}
+        {currentTab === 'recruitment' && <RecruitmentPanel projectId={project.id} />}
+        {currentTab === 'settings' && <ProjectSettingsPanel project={project} onUpdated={refetch} />}
       </div>
 
       {/* Modal delete */}
