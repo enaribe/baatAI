@@ -27,3 +27,8 @@ dist-ssr
 .env
 .env.local
 .env.*.local
+
+# Documents business privés (dépôt public) — garder en local
+projet-claude-ceo/
+guides/
+DAANDE-PRESENTATION.md
