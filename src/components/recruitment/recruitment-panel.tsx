@@ -6,7 +6,6 @@ import { TeamTab } from './team-tab'
 import { InviteDrawer } from './invite-drawer'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
-const mono = { fontFamily: 'var(--font-mono)' }
 
 interface RecruitmentPanelProps {
   projectId: string
@@ -43,14 +42,16 @@ export function RecruitmentPanel({ projectId }: RecruitmentPanelProps) {
           return (
             <button
               key={key}
+              type="button"
+              aria-pressed={on}
               onClick={() => setTab(key)}
               className="relative inline-flex items-center gap-1.5 h-[32px] px-3 text-[12px] rounded-md transition-colors whitespace-nowrap"
               style={{
                 ...sans,
                 fontWeight: 510,
                 color: on ? 'var(--t-fg)' : 'var(--t-fg-3)',
-                background: on ? 'rgba(255,255,255,0.05)' : 'transparent',
-                border: `1px solid ${on ? 'rgba(255,255,255,0.08)' : 'transparent'}`,
+                background: on ? 'var(--t-surface-active)' : 'transparent',
+                border: `1px solid ${on ? 'var(--t-border-strong)' : 'transparent'}`,
               }}
             >
               <Icon className="w-3 h-3" strokeWidth={1.75} />
@@ -61,13 +62,8 @@ export function RecruitmentPanel({ projectId }: RecruitmentPanelProps) {
 
         <button
           onClick={() => setInviteOpen(true)}
-          className="ml-auto inline-flex items-center gap-1.5 h-[32px] px-3 text-[12px] rounded-md transition-colors"
-          style={{
-            ...sans,
-            fontWeight: 510,
-            color: '#ffffff',
-            background: '#5e6ad2',
-          }}
+          className="ml-auto inline-flex items-center gap-1.5 h-[32px] px-3 text-[12px] rounded-md transition-colors bg-[var(--t-accent)] hover:bg-[var(--t-accent-hover)] text-[var(--t-fg-on-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--t-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--t-bg)]"
+          style={{ ...sans, fontWeight: 510 }}
         >
           <UserPlus className="w-3 h-3" strokeWidth={1.75} />
           Inviter des locuteurs
@@ -88,6 +84,3 @@ export function RecruitmentPanel({ projectId }: RecruitmentPanelProps) {
     </div>
   )
 }
-
-// évite l'import mort si le bundler se plaint
-void mono

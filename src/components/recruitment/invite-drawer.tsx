@@ -186,8 +186,8 @@ export function InviteDrawer({ projectId, onClose }: InviteDrawerProps) {
         }`}
         style={{
           background: 'var(--t-bg-panel)',
-          borderLeft: '1px solid rgba(255,255,255,0.08)',
-          boxShadow: '-40px 0 80px -20px rgba(0,0,0,0.8)',
+          borderLeft: '1px solid var(--t-border)',
+          boxShadow: '-40px 0 80px -20px rgba(0,0,0,0.35)',
           animationDuration: '180ms',
         }}
       >
@@ -256,7 +256,7 @@ export function InviteDrawer({ projectId, onClose }: InviteDrawerProps) {
               fontWeight: 510,
               color: certifiedOnly ? 'var(--t-success)' : 'var(--t-fg-3)',
               background: certifiedOnly ? 'var(--t-success-muted-bg)' : 'var(--t-surface)',
-              border: `1px solid ${certifiedOnly ? 'var(--t-success-muted-border)' : 'rgba(255,255,255,0.08)'}`,
+              border: `1px solid ${certifiedOnly ? 'var(--t-success-muted-border)' : 'var(--t-border)'}`,
             }}
           >
             <input
@@ -383,8 +383,8 @@ function DrawerTab({
         ...sans,
         fontWeight: 510,
         color: active ? 'var(--t-fg)' : 'var(--t-fg-3)',
-        background: active ? 'rgba(255,255,255,0.05)' : 'transparent',
-        border: `1px solid ${active ? 'rgba(255,255,255,0.08)' : 'transparent'}`,
+        background: active ? 'var(--t-surface-active)' : 'transparent',
+        border: `1px solid ${active ? 'var(--t-border)' : 'transparent'}`,
       }}
     >
       {icon}
@@ -427,12 +427,12 @@ function SpeakerRow({
         background: checked
           ? 'var(--t-accent-muted-bg)'
           : isDisabled
-            ? 'rgba(255,255,255,0.01)'
+            ? 'var(--t-surface)'
             : 'transparent',
         opacity: isDisabled ? 0.5 : 1,
       }}
       onMouseEnter={(e) => {
-        if (!isDisabled && !checked) e.currentTarget.style.background = 'rgba(255,255,255,0.025)'
+        if (!isDisabled && !checked) e.currentTarget.style.background = 'var(--t-surface-hover)'
       }}
       onMouseLeave={(e) => {
         if (!isDisabled && !checked) e.currentTarget.style.background = 'transparent'
@@ -443,7 +443,7 @@ function SpeakerRow({
         className="w-[16px] h-[16px] rounded-sm flex items-center justify-center shrink-0"
         style={{
           background: checked ? '#5e6ad2' : 'transparent',
-          border: `1.5px solid ${checked ? '#5e6ad2' : 'rgba(255,255,255,0.2)'}`,
+          border: `1.5px solid ${checked ? '#5e6ad2' : 'var(--t-fg-4)'}`,
         }}
       >
         {checked && <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />}
@@ -504,7 +504,7 @@ function SpeakerRow({
       <div className="flex flex-col items-end gap-0.5 shrink-0">
         <span
           className="inline-flex items-center gap-1 text-[11px] tabular-nums"
-          style={{ ...sans, fontWeight: 510, color: '#d0d6e0' }}
+          style={{ ...sans, fontWeight: 510, color: 'var(--t-fg-2)' }}
         >
           <Star className="w-2.5 h-2.5 text-[#fbbf24]" strokeWidth={2} />
           {reliability}%
@@ -532,7 +532,7 @@ function SpeakerRow({
             className="w-3 h-3"
             strokeWidth={1.75}
             style={{
-              color: isFavorite ? 'var(--t-danger)' : '#62666d',
+              color: isFavorite ? 'var(--t-danger)' : 'var(--t-fg-3)',
               fill: isFavorite ? 'var(--t-danger)' : 'none',
             }}
           />

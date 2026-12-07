@@ -60,9 +60,9 @@ function buildDisplay(n: Notification): NotifDisplay {
       body: p.source === 'client' && p.feedback
         ? `${projectName} — « ${p.feedback as string} »`
         : `Un enregistrement sur ${projectName} n'a pas passé le contrôle qualité`,
-      // La route d'enregistrement exige un session_id, absent du payload : on
-      // renvoie vers la liste des projets, d'où le locuteur reprend sa session.
-      href: '/speaker/projects',
+      // Ouvre directement la phrase refusée (motif affiché sur l'écran
+      // d'enregistrement) ; la session est retrouvée à partir de recording_id.
+      href: p.recording_id ? `/speaker/recordings/${p.recording_id as string}` : '/speaker/projects',
     },
     project_completed: {
       icon: <Check {...iconProps} className="w-3.5 h-3.5 text-[#10b981]" strokeWidth={1.75} />,

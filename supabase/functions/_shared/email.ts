@@ -27,13 +27,18 @@ export type EmailTemplate =
   | 'request_waitlist'
   | 'account_suspended'
   | 'account_revoked'
+  | 'invitation_received'
+  | 'invitation_reminder'
+  | 'speaker_join_invitation'
+  | 'manager_join_invitation'
+  | 'manager_added'
 
 export interface SendEmailParams {
   template: EmailTemplate
   to: string
   data: Record<string, string>
   userId?: string | null
-  relatedEntityType?: 'access_request' | 'profile'
+  relatedEntityType?: 'access_request' | 'profile' | 'project_invitation' | 'project'
   relatedId?: string | null
 }
 
@@ -57,7 +62,7 @@ function escapeHtml(s: string): string {
     .replace(/'/g, '&#39;')
 }
 
-function appUrl(): string {
+export function appUrl(): string {
   return Deno.env.get('APP_URL') ?? DEFAULT_APP_URL
 }
 
@@ -107,9 +112,95 @@ function btn(label: string, href: string): string {
 // Construit subject + HTML pour un template donné
 function buildEmail(template: EmailTemplate, data: Record<string, string>): { subject: string; html: string } {
   const name = data.full_name ?? 'Bonjour'
-  const registerUrl = `${appUrl()}/register`
+  // Avec un jeton (demande acceptée), le formulaire s'ouvre pré-rempli.
+  const registerUrl = data.invite_token
+    ? `${appUrl()}/register?invite=${encodeURIComponent(data.invite_token)}`
+    : `${appUrl()}/register`
 
   switch (template) {
+    case 'invitation_received':
+    case 'invitation_reminder':
+    case 'speaker_join_invitation': {
+      const project = data.project_name ?? 'un projet'
+      const lang = data.language_label ? ` en ${data.language_label}` : ''
+      const inviter = data.inviter ?? 'Un porteur de projet'
+      const isJoin = template === 'speaker_join_invitation'
+      const isReminder = template === 'invitation_reminder'
+      const subject = isReminder
+        ? `Rappel : ${project} attend votre voix`
+        : `${inviter} vous invite à enregistrer${lang}`
+      const heading = isReminder ? 'Votre invitation vous attend' : 'Vous êtes invité à enregistrer'
+      const actionLabel = isJoin ? 'Créer mon compte locuteur' : "Voir l'invitation"
+      const url = data.action_url ?? appUrl()
+      const message = data.message
+        ? `<p style="font-size:14px;line-height:1.6;color:#3a3d43;margin:0 0 16px;padding:12px 14px;background:#f5f5f7;border-left:3px solid #c7c9d1;border-radius:4px;">« ${escapeHtml(data.message)} »</p>`
+        : ''
+      const rate = data.rate_label
+        ? `<p style="font-size:15px;line-height:1.6;color:#3a3d43;margin:0 0 16px;">Rémunération : <strong>${escapeHtml(data.rate_label)}</strong>, versée sur Wave ou Orange Money.</p>`
+        : ''
+      const expiry = data.expires_label
+        ? `<p style="font-size:13px;line-height:1.6;color:#8a8f98;margin:0 0 8px;">L'invitation expire ${escapeHtml(data.expires_label)}.</p>`
+        : ''
+      const intro = isJoin
+        ? `<strong>${escapeHtml(inviter)}</strong> vous invite à prêter votre voix au projet <strong>${escapeHtml(project)}</strong>${escapeHtml(lang)} sur Daandé. Créez votre compte en quelques minutes depuis votre téléphone : vous retrouverez le projet dans vos invitations.`
+        : `<strong>${escapeHtml(inviter)}</strong> vous invite à prêter votre voix au projet <strong>${escapeHtml(project)}</strong>${escapeHtml(lang)}. Vous lisez des phrases à voix haute depuis votre téléphone, à votre rythme.`
+      const body = `
+        <h1 style="font-size:22px;font-weight:600;margin:0 0 16px;color:#1a1b1e;letter-spacing:-0.4px;">${heading}</h1>
+        <p style="font-size:15px;line-height:1.6;color:#3a3d43;margin:0 0 16px;">
+          ${data.full_name ? `Bonjour ${escapeHtml(data.full_name)},` : 'Bonjour,'}
+        </p>
+        <p style="font-size:15px;line-height:1.6;color:#3a3d43;margin:0 0 16px;">${intro}</p>
+        ${message}
+        ${rate}
+        <div style="margin:24px 0;">
+          ${btn(actionLabel, url)}
+        </div>
+        ${expiry}
+        <p style="font-size:13px;line-height:1.6;color:#8a8f98;margin:16px 0 0;">
+          Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br>
+          <a href="${escapeHtml(url)}" style="color:#5e6ad2;text-decoration:none;word-break:break-all;">${escapeHtml(url)}</a>
+        </p>
+        <p style="font-size:13px;line-height:1.6;color:#8a8f98;margin:24px 0 0;">
+          À très vite,<br>L'équipe Daandé
+        </p>`
+      return { subject, html: wrap(subject, body) }
+    }
+
+    case 'manager_join_invitation':
+    case 'manager_added': {
+      const project = data.project_name ?? 'un projet'
+      const inviter = data.inviter ?? 'Le porteur du projet'
+      const isJoin = template === 'manager_join_invitation'
+      const subject = isJoin
+        ? `${inviter} vous invite à gérer « ${project} » sur Daandé`
+        : `Vous gérez désormais « ${project} » sur Daandé`
+      const url = data.action_url ?? appUrl()
+      const as = data.label ? ` au nom de <strong>${escapeHtml(data.label)}</strong>` : ''
+      const intro = isJoin
+        ? `<strong>${escapeHtml(inviter)}</strong> vous invite à gérer le projet <strong>${escapeHtml(project)}</strong>${as} sur Daandé. Créez votre compte : le projet apparaîtra directement dans votre tableau de bord.`
+        : `<strong>${escapeHtml(inviter)}</strong> vous a ajouté comme gestionnaire du projet <strong>${escapeHtml(project)}</strong>${as}. Il apparaît maintenant dans votre tableau de bord.`
+      const body = `
+        <h1 style="font-size:22px;font-weight:600;margin:0 0 16px;color:#1a1b1e;letter-spacing:-0.4px;">${isJoin ? 'Invitation à gérer un projet' : 'Nouveau projet à gérer'}</h1>
+        <p style="font-size:15px;line-height:1.6;color:#3a3d43;margin:0 0 16px;">
+          ${data.full_name ? `Bonjour ${escapeHtml(data.full_name)},` : 'Bonjour,'}
+        </p>
+        <p style="font-size:15px;line-height:1.6;color:#3a3d43;margin:0 0 16px;">${intro}</p>
+        <p style="font-size:15px;line-height:1.6;color:#3a3d43;margin:0 0 16px;">
+          En tant que gestionnaire, vous pouvez préparer le corpus, recruter et suivre les locuteurs, écouter les enregistrements et suivre les heures validées.
+        </p>
+        <div style="margin:24px 0;">
+          ${btn(isJoin ? 'Créer mon compte' : 'Ouvrir le projet', url)}
+        </div>
+        <p style="font-size:13px;line-height:1.6;color:#8a8f98;margin:16px 0 0;">
+          Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br>
+          <a href="${escapeHtml(url)}" style="color:#5e6ad2;text-decoration:none;word-break:break-all;">${escapeHtml(url)}</a>
+        </p>
+        <p style="font-size:13px;line-height:1.6;color:#8a8f98;margin:24px 0 0;">
+          À très vite,<br>L'équipe Daandé
+        </p>`
+      return { subject, html: wrap(subject, body) }
+    }
+
     case 'request_received': {
       const subject = 'Nous avons bien reçu votre demande'
       const body = `
@@ -279,6 +370,43 @@ export async function sendEmail(
     }
 
   const logId = logRow?.id ?? null
+
+  // Développement local uniquement : EMAIL_DEV_MAILPIT_URL (fichier
+  // supabase/functions/.env, jamais défini en prod) dépose l'email dans Mailpit,
+  // la boîte de test de Supabase local (http://127.0.0.1:54324). Rien ne sort.
+  const mailpitUrl = Deno.env.get('EMAIL_DEV_MAILPIT_URL')
+  if (mailpitUrl) {
+    try {
+      const res = await fetch(`${mailpitUrl.replace(/\/$/, '')}/api/v1/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          From: { Email: from.replace(/^.*<([^>]+)>.*$/, '$1'), Name: 'Daandé (local)' },
+          To: [{ Email: recipient }],
+          Subject: subject,
+          HTML: html,
+        }),
+      })
+      if (!res.ok) throw new Error(`Mailpit HTTP ${res.status}`)
+      if (logId) {
+        await supabaseAdmin
+          .from('email_logs')
+          .update({ status: 'sent', sent_at: new Date().toISOString(), attempts: 1 } as never)
+          .eq('id', logId)
+      }
+      return { ok: true, logId }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Erreur Mailpit'
+      console.error('[sendEmail] mailpit error:', msg)
+      if (logId) {
+        await supabaseAdmin
+          .from('email_logs')
+          .update({ status: 'failed', error_message: msg, attempts: 1 } as never)
+          .eq('id', logId)
+      }
+      return { ok: false, logId, error: msg }
+    }
+  }
 
   if (!apiKey) {
     const msg = 'RESEND_API_KEY non configuré'

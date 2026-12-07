@@ -36,9 +36,8 @@ export function useProjectInvitations(projectId: string | undefined): UseProject
       .from('project_invitations')
       .select(`
         *,
-        speaker:speaker_profiles!inner(
-          id, avatar_url, city, languages, is_certified, reliability_score,
-          profile:profiles!inner(full_name)
+        speaker:speaker_profiles(
+          id, avatar_url, city, languages, is_certified, reliability_score
         )
       `)
       .eq('project_id', projectId)
@@ -51,20 +50,37 @@ export function useProjectInvitations(projectId: string | undefined): UseProject
             languages: string[]
             is_certified: boolean
             reliability_score: number
-            profile: { full_name: string | null }
           } | null
         })[] | null
         error: { message: string } | null
       }
 
-    if (err) setError(err.message)
+    if (err) {
+      setError(err.message)
+      setLoading(false)
+      return
+    }
+
+// Noms via la RPC project_speaker_names (064) : un client ne peut pas lire
+// le `profiles` des locuteurs, une jointure profiles!inner vidait la liste.
+    const { data: names, error: namesErr } = await supabase
+      .rpc('project_speaker_names', { p_project_id: projectId }) as unknown as {
+        data: { speaker_id: string; full_name: string | null }[] | null
+        error: { message: string } | null
+      }
+    if (namesErr) {
+      setError(namesErr.message)
+      setLoading(false)
+      return
+    }
+    const nameById = new Map((names ?? []).map(n => [n.speaker_id, n.full_name]))
 
     const flattened = (data ?? []).map(row => ({
       ...row,
       speaker: row.speaker
         ? {
             id: row.speaker.id,
-            full_name: row.speaker.profile?.full_name ?? null,
+            full_name: nameById.get(row.speaker.id) ?? null,
             avatar_url: row.speaker.avatar_url,
             city: row.speaker.city,
             languages: row.speaker.languages,

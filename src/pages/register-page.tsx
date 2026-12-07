@@ -11,6 +11,8 @@ import { Field } from '../components/ui/field'
 import { Button } from '../components/ui/button'
 import { ThemeToggle } from '../components/ui/theme-toggle'
 import { parseAuthError, precheckWhitelist } from '../lib/auth-errors'
+import { useAccessInvitation } from '../hooks/use-access-invitation'
+import { InvitationNotice } from '../components/invitation-notice'
 
 type Role = 'client' | 'speaker' | null
 
@@ -27,7 +29,20 @@ export function RegisterPage() {
   const [accessDenied, setAccessDenied] = useState(false)
   const [loading, setLoading] = useState(false)
 
-  if (authLoading) {
+  // Lien de l'email « demande acceptée » : on reprend ce qui a déjà été saisi.
+  const { token: inviteToken, invitation, loading: inviteLoading, invalid: inviteInvalid } = useAccessInvitation()
+  const [prefilledFor, setPrefilledFor] = useState<string | null>(null)
+  if (invitation && invitation.role === 'client' && prefilledFor !== invitation.email) {
+    setPrefilledFor(invitation.email)
+    setSelectedRole('client')
+    setFullName(invitation.full_name ?? '')
+    setEmail(invitation.email)
+    setOrganization(invitation.organization ?? '')
+  }
+  const emailLocked = invitation?.role === 'client'
+  const speakerRegisterPath = inviteToken ? `/speaker/register?invite=${encodeURIComponent(inviteToken)}` : '/speaker/register'
+
+  if (authLoading || inviteLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#08090a]">
         <Loader2 className="w-6 h-6 animate-spin text-[#d0d6e0]" />
@@ -39,6 +54,11 @@ export function RegisterPage() {
     if (role === 'speaker') return <Navigate to="/speaker/dashboard" replace />
     if (role === 'admin') return <Navigate to="/admin" replace />
     return <Navigate to="/dashboard" replace />
+  }
+
+  // Demande locuteur acceptée : directement le parcours locuteur, pré-rempli.
+  if (invitation?.role === 'speaker') {
+    return <Navigate to={speakerRegisterPath} replace />
   }
 
   const canSubmit =
@@ -145,10 +165,17 @@ export function RegisterPage() {
             color: 'var(--t-fg-3)',
           }}
         >
-          Choisissez votre profil pour commencer.
+          {emailLocked ? 'Votre demande a été acceptée.' : 'Choisissez votre profil pour commencer.'}
         </p>
 
-        {/* Cartes profil */}
+        {(emailLocked || inviteInvalid) && (
+          <div className="mt-5">
+            <InvitationNotice invalid={inviteInvalid} />
+          </div>
+        )}
+
+        {/* Cartes profil (inutiles quand l'invitation fixe déjà le rôle) */}
+        {!emailLocked && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-6">
           <ProfileCard
             icon={<Database className="w-[18px] h-[18px]" strokeWidth={1.75} />}
@@ -167,6 +194,7 @@ export function RegisterPage() {
             onClick={() => setSelectedRole('speaker')}
           />
         </div>
+        )}
 
         {/* Formulaire client inline */}
         {selectedRole === 'client' && (
@@ -232,6 +260,8 @@ export function RegisterPage() {
               required
               value={email}
               onChange={setEmail}
+              readOnly={emailLocked}
+              hint={emailLocked ? "L'email de votre demande d'accès." : undefined}
             />
             <Field
               label="Mot de passe"
@@ -239,6 +269,7 @@ export function RegisterPage() {
               icon={<Lock className="w-3.5 h-3.5" strokeWidth={1.75} />}
               placeholder="6 caractères minimum"
               required
+              autoFocus={emailLocked}
               value={password}
               onChange={setPassword}
               hint={
@@ -319,7 +350,7 @@ export function RegisterPage() {
               variant="primary"
               size="md"
               iconRight={<ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={() => navigate('/speaker/register')}
+              onClick={() => navigate(speakerRegisterPath)}
             >
               Continuer
             </Button>

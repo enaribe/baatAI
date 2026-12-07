@@ -22,8 +22,10 @@ function parseEmails(raw: string): string[] {
 
 export function ProjectMembersPanel({ projectId, role }: ProjectMembersPanelProps) {
   const { notify } = useToast()
-  const { managers, pending, loading, error, addManager, removeManager, addSpeakers, removePending } =
-    useProjectMembers(projectId)
+  const {
+    managers, pendingManagers, pending, loading, error,
+    addManager, removeManager, removePendingManager, addSpeakers, removePending,
+  } = useProjectMembers(projectId)
   const canEditManagers = role === 'owner' || role === 'admin'
 
   const [mgrEmail, setMgrEmail] = useState('')
@@ -38,11 +40,21 @@ export function ProjectMembersPanel({ projectId, role }: ProjectMembersPanelProp
   const handleAddManager = async () => {
     if (!mgrEmail.trim()) return
     setAddingMgr(true)
-    const { error: err } = await addManager(mgrEmail.trim(), mgrLabel.trim())
+    const { status, error: err } = await addManager(mgrEmail.trim(), mgrLabel.trim())
     setAddingMgr(false)
     if (err) { notify({ variant: 'error', title: 'Ajout impossible', message: err }); return }
-    notify({ variant: 'success', message: 'Gestionnaire ajouté' })
+    notify({
+      variant: 'success',
+      message: status === 'pending'
+        ? 'Invitation envoyée : le gestionnaire sera ajouté dès la création de son compte'
+        : 'Gestionnaire ajouté et prévenu par email',
+    })
     setMgrEmail(''); setMgrLabel('')
+  }
+
+  const handleRemovePendingManager = async (email: string) => {
+    const { error: err } = await removePendingManager(email)
+    if (err) notify({ variant: 'error', title: 'Annulation impossible', message: err })
   }
 
   const handleRemoveManager = async (userId: string) => {
@@ -87,12 +99,13 @@ export function ProjectMembersPanel({ projectId, role }: ProjectMembersPanelProp
             <h2 className="text-[14px] text-[#f7f8f8]" style={{ ...sans, fontWeight: 590 }}>Gestionnaires</h2>
             <p className="text-[12px] text-[#8a8f98] mt-0.5" style={sans}>
               Une association gestionnaire dépose le corpus, ajoute ses locuteurs, suit les heures et écoute les enregistrements.
-              Elle ne peut ni exporter ni modifier le projet.
+              Elle ne peut ni exporter ni modifier le projet. Si elle n'a pas encore de compte, elle reçoit
+              un email pour en créer un, sans passer par une demande d'accès.
             </p>
           </div>
         </header>
 
-        {managers.length === 0 ? (
+        {managers.length === 0 && pendingManagers.length === 0 ? (
           <p className="text-[12px] text-[#62666d]" style={sans}>Aucun gestionnaire pour l'instant.</p>
         ) : (
           <ul className="divide-y divide-[rgba(255,255,255,0.05)]">
@@ -114,12 +127,36 @@ export function ProjectMembersPanel({ projectId, role }: ProjectMembersPanelProp
                 )}
               </li>
             ))}
+            {pendingManagers.map((p) => (
+              <li key={p.email} className="flex items-center gap-3 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] text-[var(--t-fg)] truncate" style={sans}>{p.label || p.email}</p>
+                  <p className="text-[11px] text-[var(--t-fg-3)] truncate" style={mono}>{p.email}</p>
+                </div>
+                <span
+                  className="inline-flex items-center h-[22px] px-2 rounded-full text-[11px] whitespace-nowrap shrink-0"
+                  style={{ ...sans, fontWeight: 510, color: 'var(--t-warning)', background: 'var(--t-warning-muted-bg)', border: '1px solid var(--t-warning-muted-border)' }}
+                >
+                  Invitation envoyée
+                </span>
+                {canEditManagers && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemovePendingManager(p.email)}
+                    aria-label={`Annuler l'invitation de ${p.label || p.email}`}
+                    className="w-8 h-8 inline-flex items-center justify-center rounded-md text-[#8a8f98] hover:text-[#f87171] hover:bg-[rgba(255,255,255,0.04)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7170ff]"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                )}
+              </li>
+            ))}
           </ul>
         )}
 
         {canEditManagers && (
           <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-end">
-            <Input label="Email du compte" type="email" value={mgrEmail} onChange={(e) => setMgrEmail(e.target.value)}
+            <Input label="Email de l'association" type="email" value={mgrEmail} onChange={(e) => setMgrEmail(e.target.value)}
               placeholder="contact@association.sn" />
             <Input label="Nom affiché" value={mgrLabel} onChange={(e) => setMgrLabel(e.target.value)}
               placeholder="Association Wax" />

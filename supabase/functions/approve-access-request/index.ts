@@ -41,6 +41,11 @@ Deno.serve(async (req) => {
       return json({ error: `Demande déjà traitée (status: ${request.status})` }, 400)
     }
 
+    // Jeton secret du lien d'inscription : il permet de pré-remplir le formulaire
+    // avec les informations de la demande (RPC get_access_invitation, migration 062).
+    const tokenBytes = crypto.getRandomValues(new Uint8Array(32))
+    const invitationToken = Array.from(tokenBytes, (b) => b.toString(16).padStart(2, '0')).join('')
+
     // 2) Ajouter à la whitelist (ON CONFLICT DO UPDATE pour idempotence)
     const { error: insertErr } = await auth.admin
       .from('allowed_emails')
@@ -53,6 +58,7 @@ Deno.serve(async (req) => {
         approved_by: auth.userId,
         used_at: null,
         signed_up_user_id: null,
+        invitation_token: invitationToken,
       } as never, { onConflict: 'email' }) as unknown as {
         error: { message: string } | null
       }
@@ -87,6 +93,7 @@ Deno.serve(async (req) => {
       data: {
         full_name: request.full_name,
         email: request.email,
+        invite_token: invitationToken,
       },
       relatedEntityType: 'access_request',
       relatedId: request.id,
@@ -97,7 +104,7 @@ Deno.serve(async (req) => {
         request_id: request.id,
         email: request.email,
         role: request.intended_role,
-        invite_url: '/register',
+        invite_url: `/register?invite=${invitationToken}`,
       },
     })
   } catch (err) {

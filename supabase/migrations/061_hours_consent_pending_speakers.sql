@@ -171,6 +171,11 @@ CREATE TABLE IF NOT EXISTS public.project_consents (
 
 ALTER TABLE public.project_consents ENABLE ROW LEVEL SECURITY;
 
+-- Droits explicites : les projets Supabase récents n'accordent plus SELECT/INSERT/
+-- UPDATE/DELETE par défaut aux rôles de l'API. La RLS filtre ensuite les lignes.
+GRANT SELECT ON public.project_consents TO authenticated;
+GRANT ALL ON public.project_consents TO service_role;
+
 DROP POLICY IF EXISTS project_consents_select ON public.project_consents;
 CREATE POLICY project_consents_select ON public.project_consents
   FOR SELECT TO authenticated
@@ -229,6 +234,8 @@ CREATE TABLE IF NOT EXISTS public.project_pending_speakers (
 CREATE INDEX IF NOT EXISTS idx_pending_speakers_email ON public.project_pending_speakers (email);
 
 ALTER TABLE public.project_pending_speakers ENABLE ROW LEVEL SECURITY;
+GRANT SELECT, DELETE ON public.project_pending_speakers TO authenticated;
+GRANT ALL ON public.project_pending_speakers TO service_role;
 
 DROP POLICY IF EXISTS pending_speakers_select ON public.project_pending_speakers;
 CREATE POLICY pending_speakers_select ON public.project_pending_speakers

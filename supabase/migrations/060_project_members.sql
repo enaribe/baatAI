@@ -35,6 +35,11 @@ CREATE INDEX IF NOT EXISTS idx_project_members_user ON public.project_members (u
 
 ALTER TABLE public.project_members ENABLE ROW LEVEL SECURITY;
 
+-- Droits explicites : les projets Supabase récents n'accordent plus SELECT/INSERT/
+-- UPDATE/DELETE par défaut aux rôles de l'API. La RLS filtre ensuite les lignes.
+GRANT SELECT ON public.project_members TO authenticated;
+GRANT ALL ON public.project_members TO service_role;
+
 -- =====================================================================
 -- 2. Fonctions d'accès (SECURITY DEFINER : pas de récursion RLS, cf. 020)
 -- =====================================================================

@@ -85,10 +85,10 @@ export function LoginPage() {
             color: 'var(--t-fg-3)',
           }}
         >
-          Pas encore de compte ?
+          Pas encore d'accès ?
         </span>
         <Link
-          to="/register"
+          to="/request-access"
           className="inline-flex items-center h-[28px] px-2.5 text-[12px] rounded-md transition-colors"
           style={{
             fontFamily: 'var(--font-body)',
@@ -101,7 +101,7 @@ export function LoginPage() {
           onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--t-surface-hover)')}
           onMouseLeave={(e) => (e.currentTarget.style.background = 'var(--t-surface)')}
         >
-          Créer un compte
+          Demander un accès
         </Link>
         <ThemeToggle size={28} />
       </div>
