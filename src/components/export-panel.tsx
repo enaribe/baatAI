@@ -1,220 +1,323 @@
 import { useState } from 'react'
-import { Download, Package, Loader2, CheckCircle2, XCircle, Clock, ShieldCheck } from 'lucide-react'
+import {
+  Download, Package, Loader2, CheckCircle2, XCircle, Clock, Info, Check,
+} from 'lucide-react'
 import { Button } from './ui/button'
-import { Select } from './ui/select'
-import { Badge } from './ui/badge'
-import { useExports, type ExportFilters } from '../hooks/use-exports'
-import type { Export, ExportFormat } from '../types/database'
+import { useExports, useProjectExports } from '../hooks/use-exports'
+import type {
+  Export, ExportFormat, ExportPart, ExportStatus, ProjectUsageType,
+} from '../types/database'
+
+const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
+const mono = { fontFamily: 'var(--font-mono)' }
 
 interface ExportPanelProps {
   projectId: string
   exports: Export[]
+  usageType: ProjectUsageType
+  /** Rafraîchit le projet (compteur de l'onglet) après une demande d'export. */
   onExportRequested: () => void
   validRecordingsCount?: number
 }
 
-const FORMAT_OPTIONS = [
-  { value: 'ljspeech', label: 'LJSpeech' },
-  { value: 'huggingface', label: 'HuggingFace' },
-  { value: 'csv_wav', label: 'CSV + WAV' },
+interface FormatInfo {
+  value: ExportFormat
+  label: string
+  description: string
+  audio: string
+}
+
+const FORMATS: FormatInfo[] = [
+  {
+    value: 'ljspeech',
+    label: 'LJSpeech',
+    description: 'Le standard de la synthèse vocale (Coqui, Piper, VITS).',
+    audio: 'WAV 22 kHz',
+  },
+  {
+    value: 'huggingface',
+    label: 'Hugging Face',
+    description: 'Se charge directement avec la bibliothèque datasets. Reconnaissance et synthèse.',
+    audio: 'WAV à la fréquence du projet',
+  },
+  {
+    value: 'csv_wav',
+    label: 'CSV + WAV',
+    description: 'Un tableur et les fichiers audio, pour tout autre outil.',
+    audio: 'WAV à la fréquence du projet',
+  },
 ]
 
-const statusLabels: Record<string, string> = {
-  pending: 'En attente',
-  generating: 'Génération...',
-  ready: 'Prêt',
-  failed: 'Échec',
+/** Format conseillé : LJSpeech pour la synthèse, Hugging Face sinon. */
+function recommendedFormat(usage: ProjectUsageType): ExportFormat {
+  return usage === 'tts' ? 'ljspeech' : 'huggingface'
 }
 
-const statusVariants: Record<string, 'pending' | 'processing' | 'valid' | 'rejected'> = {
-  pending: 'pending',
-  generating: 'processing',
-  ready: 'valid',
-  failed: 'rejected',
+const STATUS: Record<ExportStatus, { label: string; color: string; Icon: typeof Clock }> = {
+  pending: { label: 'En attente', color: 'var(--t-fg-3)', Icon: Clock },
+  generating: { label: 'Génération…', color: 'var(--t-fg-2)', Icon: Loader2 },
+  ready: { label: 'Prêt', color: 'var(--t-success)', Icon: CheckCircle2 },
+  failed: { label: 'Échec', color: 'var(--t-danger-text)', Icon: XCircle },
 }
 
-export function ExportPanel({ projectId, exports: exportsList, onExportRequested, validRecordingsCount }: ExportPanelProps) {
-  const [format, setFormat] = useState<ExportFormat>('ljspeech')
-  const [minSnr, setMinSnr] = useState<string>('')
+/** Parties d'un export ; un export antérieur à 069 n'a qu'un ZIP (storage_path). */
+function exportParts(exp: Export): ExportPart[] {
+  if (exp.parts && exp.parts.length > 0) return exp.parts
+  if (!exp.storage_path) return []
+  return [{ index: 1, path: exp.storage_path, size_bytes: exp.file_size_bytes ?? 0 }]
+}
+
+function partFileName(exp: Export, part: ExportPart, total: number): string {
+  const base = `daande-${exp.format}-${exp.id.slice(0, 8)}`
+  if (total === 1) return `${base}.zip`
+  return `${base}-partie-${String(part.index).padStart(2, '0')}-sur-${String(total).padStart(2, '0')}.zip`
+}
+
+function formatDuration(seconds: number): string {
+  const total = Math.round(seconds)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  if (h > 0) return `${h} h ${String(m).padStart(2, '0')}`
+  if (m > 0) return `${m} min ${String(total % 60).padStart(2, '0')} s`
+  return `${total} s`
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`
+  if (bytes < 1024 ** 3) return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`
+  return `${(bytes / 1024 ** 3).toFixed(2)} Go`
+}
+
+function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('fr-FR', {
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+  })
+}
+
+const FORMAT_LABELS: Record<ExportFormat, string> = {
+  ljspeech: 'LJSpeech', huggingface: 'Hugging Face', csv_wav: 'CSV + WAV',
+}
+
+export function ExportPanel({
+  projectId, exports: initialExports, usageType, onExportRequested, validRecordingsCount,
+}: ExportPanelProps) {
+  const [format, setFormat] = useState<ExportFormat>(() => recommendedFormat(usageType))
   const [requesting, setRequesting] = useState(false)
-  const { requestExport, downloadExport, downloading, error } = useExports()
+  const { requestExport, downloadExport, downloadingPath, error } = useExports()
+  const { exports, refresh } = useProjectExports(projectId, initialExports)
+  const recommended = recommendedFormat(usageType)
+  const nothingToExport = validRecordingsCount === 0
 
   const handleRequest = async () => {
     setRequesting(true)
-    const filters: ExportFilters = {}
-    const snrValue = parseFloat(minSnr)
-    if (!Number.isNaN(snrValue) && snrValue > 0) {
-      filters.min_snr_db = snrValue
-    }
-    await requestExport(projectId, format, filters)
-    onExportRequested()
+    const ok = await requestExport(projectId, format)
     setRequesting(false)
-  }
-
-  const handleDownload = (exp: Export) => {
-    if (!exp.storage_path) return
-    const fileName = `${exp.format}-${exp.id.slice(0, 8)}.zip`
-    downloadExport(exp.storage_path, fileName)
-  }
-
-  const formatDuration = (seconds: number) => {
-    const h = Math.floor(seconds / 3600)
-    const m = Math.floor((seconds % 3600) / 60)
-    if (h > 0) return `${h}h ${m}min`
-    return `${m}min`
-  }
-
-  const formatSize = (bytes: number) => {
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} Ko`
-    return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`
+    if (ok) {
+      await refresh()
+      onExportRequested()
+    }
   }
 
   return (
-    <div>
-      <div className="flex items-center gap-2 mb-4">
-        <Package className="w-5 h-5 text-accent-500" />
-        <h3
-          className="text-base font-bold text-sand-900 dark:text-sand-100"
-          style={{ fontFamily: 'var(--font-heading)' }}
-        >
-          Exports
-        </h3>
-      </div>
-
-      {/* New export */}
-      <div className="rounded-2xl border border-sand-200/60 dark:border-sand-800 bg-sand-50/60 dark:bg-sand-800/20 p-4 mb-6">
-        <div className="flex items-start gap-2 mb-3">
-          <ShieldCheck className="w-4 h-4 text-secondary-500 mt-0.5 shrink-0" />
-          <p className="text-xs text-sand-600 dark:text-sand-400 leading-relaxed">
-            Seuls les enregistrements <span className="font-semibold text-secondary-600 dark:text-secondary-400">validés par le QC</span> sont inclus dans l'export
-            {typeof validRecordingsCount === 'number' && (
-              <> ({<span className="tabular-nums font-bold">{validRecordingsCount}</span>} disponible{validRecordingsCount > 1 ? 's' : ''})</>
-            )}.
-          </p>
+    <div className="flex flex-col gap-6">
+      {/* Nouvel export */}
+      <section className="rounded-lg border border-[var(--t-border)] bg-[var(--t-surface)] p-4 sm:p-5">
+        <div className="flex items-center gap-2 mb-1">
+          <Package className="w-4 h-4 text-[var(--t-fg-3)]" strokeWidth={1.75} />
+          <h3 className="text-[14px] text-[var(--t-fg)] m-0" style={{ ...sans, fontWeight: 590 }}>
+            Nouvel export
+          </h3>
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-          <div>
-            <label
-              htmlFor="export-format"
-              className="block text-[11px] font-semibold text-sand-500 dark:text-sand-400 uppercase tracking-wider mb-1"
-            >
-              Format
-            </label>
-            <Select
-              id="export-format"
-              value={format}
-              onChange={(e) => setFormat(e.target.value as ExportFormat)}
-              options={FORMAT_OPTIONS}
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="export-min-snr"
-              className="block text-[11px] font-semibold text-sand-500 dark:text-sand-400 uppercase tracking-wider mb-1"
-            >
-              SNR minimum (optionnel)
-            </label>
-            <input
-              id="export-min-snr"
-              type="number"
-              inputMode="decimal"
-              min="0"
-              step="0.5"
-              placeholder="ex: 15"
-              value={minSnr}
-              onChange={(e) => setMinSnr(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-white dark:bg-sand-900 border border-sand-200 dark:border-sand-700 text-sm text-sand-800 dark:text-sand-100 placeholder:text-sand-400 focus:outline-none focus:ring-2 focus:ring-primary-500/40 focus:border-primary-500 transition-all"
-            />
-          </div>
-        </div>
-
-        <Button
-          onClick={handleRequest}
-          loading={requesting}
-          icon={requesting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-          className="w-full sm:w-auto"
-        >
-          Générer l'export
-        </Button>
-      </div>
-
-      {error && (
-        <p className="text-sm text-error mb-4">{error}</p>
-      )}
-
-      {/* Exports list */}
-      {exportsList.length === 0 ? (
-        <p className="text-sm text-sand-400 dark:text-sand-500 py-4 text-center">
-          Aucun export. Générez votre premier dataset.
+        <p className="text-[12px] text-[var(--t-fg-3)] m-0 mb-4 leading-relaxed" style={sans}>
+          Le dataset contient les prises validées
+          {typeof validRecordingsCount === 'number' && (
+            <> (<span className="tabular-nums text-[var(--t-fg-2)]" style={mono}>{validRecordingsCount}</span> aujourd'hui)</>
+          )}
+          , c'est-à-dire approuvées à l'écoute ou acceptées par le contrôle automatique.
+          Les prises refusées n'y sont jamais. Chaque export inclut une fiche descriptive
+          (README) et la liste des locuteurs.
         </p>
-      ) : (
-        <div className="space-y-2">
-          {exportsList.map((exp) => {
-            const StatusIcon = exp.status === 'ready'
-              ? CheckCircle2
-              : exp.status === 'failed'
-                ? XCircle
-                : Clock
 
-            return (
-              <div
+        <fieldset className="m-0 p-0 border-0">
+          <legend className="text-[11px] text-[var(--t-fg-3)] uppercase tracking-wider mb-2" style={{ ...mono }}>
+            Format
+          </legend>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {FORMATS.map((f) => {
+              const selected = f.value === format
+              return (
+                <button
+                  key={f.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setFormat(f.value)}
+                  className="text-left rounded-md p-3 transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[var(--t-accent-ring)]"
+                  style={{
+                    background: selected ? 'var(--t-accent-muted-bg)' : 'var(--t-surface)',
+                    border: `1px solid ${selected ? 'var(--t-accent-muted-border)' : 'var(--t-border)'}`,
+                  }}
+                >
+                  <span className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[13px] text-[var(--t-fg)]" style={{ ...sans, fontWeight: 590 }}>
+                      {f.label}
+                    </span>
+                    {f.value === recommended && (
+                      <span
+                        className="text-[10px] px-1.5 h-[16px] inline-flex items-center rounded-full text-[var(--t-fg-2)] border border-[var(--t-border)]"
+                        style={{ ...sans, fontWeight: 510 }}
+                      >
+                        Conseillé
+                      </span>
+                    )}
+                    {selected && <Check className="w-3.5 h-3.5 ml-auto text-[var(--t-accent)]" strokeWidth={2} />}
+                  </span>
+                  <span className="block text-[12px] text-[var(--t-fg-3)] mt-1 leading-snug" style={sans}>
+                    {f.description}
+                  </span>
+                  <span className="block text-[11px] text-[var(--t-fg-4)] mt-1.5" style={mono}>
+                    {f.audio}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </fieldset>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 mt-4">
+          <Button
+            variant="primary"
+            onClick={handleRequest}
+            loading={requesting}
+            disabled={requesting || nothingToExport}
+            icon={<Download className="w-3.5 h-3.5" />}
+            className="w-full sm:w-auto"
+          >
+            Générer l'export
+          </Button>
+          {nothingToExport && (
+            <span className="text-[12px] text-[var(--t-fg-3)]" style={sans}>
+              Aucune prise validée pour l'instant : écoutez les enregistrements pour en valider.
+            </span>
+          )}
+        </div>
+
+        {error && (
+          <p className="text-[12px] text-[var(--t-danger-text)] m-0 mt-3" style={sans}>{error}</p>
+        )}
+      </section>
+
+      {/* Exports générés */}
+      <section>
+        <h3 className="text-[11px] text-[var(--t-fg-3)] uppercase tracking-wider m-0 mb-2" style={mono}>
+          Exports générés
+        </h3>
+
+        {exports.length === 0 ? (
+          <p className="text-[13px] text-[var(--t-fg-3)] py-6 text-center m-0" style={sans}>
+            Aucun export pour l'instant.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2 m-0 p-0 list-none">
+            {exports.map((exp) => (
+              <ExportRow
                 key={exp.id}
-                className="flex items-center justify-between bg-white dark:bg-sand-900 rounded-xl border border-sand-200/50 dark:border-sand-800 p-4"
-              >
-                <div className="flex items-center gap-3">
-                  <StatusIcon className={`w-5 h-5 ${
-                    exp.status === 'ready' ? 'text-secondary-500' :
-                    exp.status === 'failed' ? 'text-red-500' :
-                    'text-sand-400'
-                  }`} />
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-sand-800 dark:text-sand-200 uppercase">
-                        {exp.format}
-                      </span>
-                      <Badge variant={statusVariants[exp.status]}>
-                        {statusLabels[exp.status]}
-                      </Badge>
-                    </div>
-                    <div className="flex items-center gap-3 mt-0.5 text-xs text-sand-400">
-                      {exp.total_segments != null && (
-                        <span>{exp.total_segments} segments</span>
-                      )}
-                      {exp.total_duration_seconds != null && (
-                        <span>{formatDuration(exp.total_duration_seconds)}</span>
-                      )}
-                      {exp.file_size_bytes != null && (
-                        <span>{formatSize(exp.file_size_bytes)}</span>
-                      )}
-                      <span>
-                        {new Date(exp.created_at).toLocaleDateString('fr-FR', {
-                          day: 'numeric',
-                          month: 'short',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                exp={exp}
+                downloadingPath={downloadingPath}
+                onDownload={(part, total) => { void downloadExport(part.path, partFileName(exp, part, total)) }}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
 
-                {exp.status === 'ready' && exp.storage_path && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleDownload(exp)}
-                    loading={downloading}
-                    icon={<Download className="w-3.5 h-3.5" />}
-                  >
-                    Télécharger
-                  </Button>
-                )}
-              </div>
-            )
-          })}
+interface ExportRowProps {
+  exp: Export
+  downloadingPath: string | null
+  onDownload: (part: ExportPart, total: number) => void
+}
+
+function ExportRow({ exp, downloadingPath, onDownload }: ExportRowProps) {
+  const status = STATUS[exp.status]
+  const parts = exp.status === 'ready' ? exportParts(exp) : []
+  const single = parts.length === 1 ? parts[0] : undefined
+
+  return (
+    <li className="rounded-lg border border-[var(--t-border)] bg-[var(--t-surface)] px-4 py-3">
+      <div className="flex items-center gap-3">
+        <status.Icon
+          className={`w-4 h-4 shrink-0 ${exp.status === 'generating' ? 'animate-spin' : ''}`}
+          style={{ color: status.color }}
+          strokeWidth={1.75}
+        />
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[13px] text-[var(--t-fg)]" style={{ ...sans, fontWeight: 590 }}>
+              {FORMAT_LABELS[exp.format]}
+            </span>
+            <span className="text-[11px]" style={{ ...sans, fontWeight: 510, color: status.color }}>
+              {status.label}
+            </span>
+          </div>
+          <div className="flex items-center gap-x-3 gap-y-0.5 flex-wrap mt-0.5 text-[11px] text-[var(--t-fg-3)]" style={mono}>
+            {exp.total_segments != null && <span>{exp.total_segments} segments</span>}
+            {exp.total_duration_seconds != null && <span>{formatDuration(exp.total_duration_seconds)}</span>}
+            {exp.file_size_bytes != null && <span>{formatSize(exp.file_size_bytes)}</span>}
+            <span>{formatDate(exp.created_at)}</span>
+          </div>
+        </div>
+
+        {single && (
+          <Button
+            size="sm"
+            onClick={() => onDownload(single, 1)}
+            loading={downloadingPath === single.path}
+            icon={<Download className="w-3.5 h-3.5" />}
+          >
+            Télécharger
+          </Button>
+        )}
+      </div>
+
+      {exp.status === 'failed' && (
+        <p className="text-[12px] text-[var(--t-danger-text)] m-0 mt-2 pl-7" style={sans}>
+          {exp.error_message || 'La génération a échoué. Relancez un export ; si le problème persiste, contactez-nous.'}
+        </p>
+      )}
+
+      {(exp.status === 'pending' || exp.status === 'generating') && (
+        <p className="text-[12px] text-[var(--t-fg-3)] m-0 mt-2 pl-7" style={sans}>
+          Un gros projet peut prendre plusieurs minutes. Vous pouvez quitter la page : l'export continue.
+        </p>
+      )}
+
+      {parts.length > 1 && (
+        <div className="mt-3 pl-7">
+          <p className="flex items-start gap-1.5 text-[12px] text-[var(--t-fg-3)] m-0 mb-2 leading-relaxed" style={sans}>
+            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.75} />
+            <span>
+              Livré en {parts.length} parties pour rester téléchargeable. Téléchargez-les toutes puis
+              décompressez-les dans un même dossier : la fiche et les métadonnées sont dans la dernière.
+            </span>
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {parts.map((part) => (
+              <Button
+                key={part.path}
+                size="sm"
+                onClick={() => onDownload(part, parts.length)}
+                loading={downloadingPath === part.path}
+                icon={<Download className="w-3.5 h-3.5" />}
+              >
+                Partie {part.index} · {formatSize(part.size_bytes)}
+              </Button>
+            ))}
+          </div>
         </div>
       )}
-    </div>
+    </li>
   )
 }

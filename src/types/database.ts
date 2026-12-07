@@ -118,6 +118,15 @@ export interface ProjectManager {
   created_at: string
 }
 
+/** Gestionnaire invité sans compte, en attente d'inscription (migration 065). */
+export interface PendingManager {
+  project_id: string
+  email: string
+  label: string | null
+  added_by: string | null
+  created_at: string
+}
+
 export interface PendingSpeaker {
   project_id: string
   email: string
@@ -240,6 +249,8 @@ export interface Recording {
   dc_offset: number | null
   mos_signal: number | null
   mos_noise: number | null
+  /** Écart d'alignement texte ↔ audio (066) : 0 = la prise dit exactement la phrase. */
+  alignment_gap: number | null
   mos_overall: number | null
   rejection_reasons: string[] | null
   qc_profile_used: string | null
@@ -266,7 +277,15 @@ export interface Export {
   completed_at: string | null
   error_message: string | null
   recording_count: number | null
+  /** Parties ZIP (069). NULL pour un export antérieur : un seul ZIP dans storage_path. */
+  parts: ExportPart[] | null
   created_at: string
+}
+
+export interface ExportPart {
+  index: number
+  path: string
+  size_bytes: number
 }
 
 export interface ProjectInvitation {
