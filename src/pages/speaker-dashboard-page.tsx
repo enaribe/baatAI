@@ -11,6 +11,7 @@ import { useSpeakerInvitations } from '../hooks/use-speaker-invitations'
 import { useCountUp } from '../hooks/use-count-up'
 import { useMyHours } from '../hooks/use-my-hours'
 import { formatHours } from '../lib/format-hours'
+import type { MyProjectHours } from '../types/database'
 import { StaticWaveform } from '../components/ui/static-waveform'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -42,6 +43,9 @@ export function SpeakerDashboardPage() {
   // pas un solde à 0 FCFA (cf. speaker-layout).
   const hasEarnings = !!profile && (profile.total_earned_fcfa > 0 || profile.wallet_balance_fcfa > 0)
   const recordedSeconds = hours.reduce((sum, h) => sum + h.recorded_seconds, 0)
+  // Le total ci-dessus additionne tous les projets : chaque carte affiche
+  // aussi le temps propre à son projet.
+  const hoursByProject = new Map(hours.map((h) => [h.project_id, h]))
   const validatedSeconds = hours.reduce((sum, h) => sum + h.validated_seconds, 0)
 
   const pendingInvitations = invitations.filter((i) => i.status === 'pending')
@@ -202,13 +206,13 @@ export function SpeakerDashboardPage() {
       ) : viewMode === 'grid' ? (
         <div className="px-5 lg:px-8 py-5 grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3 sm:gap-4">
           {activeProjects.map((p) => (
-            <ActiveCard key={p.session_id} project={p} />
+            <ActiveCard key={p.session_id} project={p} hours={hoursByProject.get(p.project_id)} />
           ))}
         </div>
       ) : (
         <div>
           {activeProjects.map((p) => (
-            <ActiveRow key={p.session_id} project={p} />
+            <ActiveRow key={p.session_id} project={p} hours={hoursByProject.get(p.project_id)} />
           ))}
         </div>
       )}
@@ -255,7 +259,24 @@ function ViewToggle({ mode, onChange }: { mode: ViewMode; onChange: (v: ViewMode
 
 /* ---------- ActiveCard (vue grille) ---------- */
 
-function ActiveCard({ project }: { project: ActiveSpeakerProject }) {
+interface ActiveProjectProps {
+  project: ActiveSpeakerProject
+  /** Temps enregistré / validé sur CE projet (absent tant que rien n'est analysé). */
+  hours?: MyProjectHours
+}
+
+/** « 12 min enregistrées · 8 min validées » pour un projet. */
+function ProjectTime({ hours }: { hours?: MyProjectHours }) {
+  return (
+    <span className="tabular-nums" style={mono}>
+      {formatHours(hours?.recorded_seconds ?? 0)} enregistrées
+      <span className="text-[var(--t-fg-5)]"> · </span>
+      {formatHours(hours?.validated_seconds ?? 0)} validées
+    </span>
+  )
+}
+
+function ActiveCard({ project, hours }: ActiveProjectProps) {
   const progress = project.total_phrases > 0
     ? Math.round((project.recorded_phrases / project.total_phrases) * 100)
     : 0
@@ -354,6 +375,11 @@ function ActiveCard({ project }: { project: ActiveSpeakerProject }) {
           <span style={mono}>Reprendre</span>
         </div>
 
+        <div className="flex items-center gap-1.5 text-[11px] text-[var(--t-fg-2)]">
+          <Clock className="w-3 h-3 text-[var(--t-fg-3)] shrink-0" strokeWidth={2} />
+          <ProjectTime hours={hours} />
+        </div>
+
         <div className="flex items-center gap-2">
           <div className="flex-1 h-[3px] bg-[var(--t-surface-2-hover)] rounded-full overflow-hidden">
             <div
@@ -372,7 +398,7 @@ function ActiveCard({ project }: { project: ActiveSpeakerProject }) {
 
 /* ---------- ActiveRow (vue liste conservée) ---------- */
 
-function ActiveRow({ project }: { project: ActiveSpeakerProject }) {
+function ActiveRow({ project, hours }: ActiveProjectProps) {
   const progress = project.total_phrases > 0
     ? Math.round((project.recorded_phrases / project.total_phrases) * 100)
     : 0
@@ -418,6 +444,9 @@ function ActiveRow({ project }: { project: ActiveSpeakerProject }) {
           <span className="text-[11px] text-[var(--t-fg-4)] tabular-nums" style={mono}>
             {project.recorded_phrases}/{project.total_phrases} · {progress}%
           </span>
+        </div>
+        <div className="mt-1 text-[11px] text-[var(--t-fg-3)]">
+          <ProjectTime hours={hours} />
         </div>
       </div>
 

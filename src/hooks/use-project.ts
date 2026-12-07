@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import type { Project, Phrase, RecordingSession, Recording, Export } from '../types/database'
 
@@ -34,6 +34,12 @@ export function useProject(projectId: string | undefined): UseProjectReturn {
   const [exports, setExports] = useState<Export[]>([])
   const [coverage, setCoverage] = useState<ProjectCoverage | null>(null)
   const [loading, setLoading] = useState(true)
+  // Projet dont les données sont déjà affichées : un rechargement (realtime,
+  // après une revue…) se fait alors en arrière-plan. Repasser `loading` à vrai
+  // remplaçait toute la page par le squelette, ce qui démontait les fenêtres
+  // ouvertes (revue à la chaîne fermée après chaque avis) et faisait clignoter
+  // la page à chaque prise analysée.
+  const loadedProjectRef = useRef<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   // Couverture du projet : agrégat côté serveur (évite de tout charger en
@@ -59,7 +65,7 @@ export function useProject(projectId: string | undefined): UseProjectReturn {
   const fetchAll = useCallback(async () => {
     if (!projectId) return
 
-    setLoading(true)
+    if (loadedProjectRef.current !== projectId) setLoading(true)
     setError(null)
 
     try {
@@ -78,6 +84,7 @@ export function useProject(projectId: string | undefined): UseProjectReturn {
       setSessions((sessionsRes.data ?? []) as unknown as RecordingSession[])
       setRecordings((recordingsRes.data ?? []) as unknown as Recording[])
       setExports((exportsRes.data ?? []) as unknown as Export[])
+      loadedProjectRef.current = projectId
       void refetchCoverage()
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Erreur lors du chargement du projet'

@@ -8,6 +8,9 @@ export type RejectionCode =
   | 'too_much_silence'
   | 'no_speech_detected'
   | 'dc_offset'
+  | 'low_quality'
+  | 'speech_rate_mismatch'
+  | 'text_mismatch'
   | 'processing_error'
 
 interface RejectionInfo {
@@ -51,6 +54,21 @@ const rejectionDictionary: Record<RejectionCode, RejectionInfo> = {
     label: 'Décalage DC détecté',
     description: 'Le signal présente un décalage continu anormal.',
     advice: 'Problème probable de matériel — essayez un autre micro si possible.',
+  },
+  low_quality: {
+    label: 'Qualité sonore insuffisante',
+    description: 'La note de qualité perçue (bruit, voix étouffée ou déformée) est trop basse.',
+    advice: 'Enregistrez au calme, le téléphone à une main de la bouche, sans haut-parleur ni vent.',
+  },
+  speech_rate_mismatch: {
+    label: 'Lecture incomplète',
+    description: 'La durée de parole ne correspond pas à la longueur de la phrase : elle semble lue en partie, ou avec de longues hésitations.',
+    advice: 'Lisez la phrase en entier, à un rythme naturel, puis arrêtez l\'enregistrement.',
+  },
+  text_mismatch: {
+    label: 'Texte différent de la phrase',
+    description: 'Ce qui est dit ne correspond pas à la phrase affichée : autre phrase, mots sautés ou ajoutés.',
+    advice: 'Lisez exactement la phrase affichée, mot pour mot, sans rien ajouter.',
   },
   processing_error: {
     label: 'Analyse impossible',
