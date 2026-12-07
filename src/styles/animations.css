@@ -182,12 +182,19 @@
   animation: pulse-record-ring 1.6s ease-out infinite;
 }
 
+/*
+ * Entrées en `backwards`, jamais `both` : l'état final (transform: translate(0))
+ * conservé après l'animation fait de l'élément le repère des descendants
+ * `position: fixed`. Une modale ou un tiroir ouvert dans la page restait alors
+ * coincé dans la zone animée au lieu de couvrir l'écran. Les sorties (fade-out,
+ * slide-out-right) gardent `both` : leur état final doit tenir jusqu'au démontage.
+ */
 .animate-fade-in-up {
-  animation: fade-in-up 400ms ease-out both;
+  animation: fade-in-up 400ms ease-out backwards;
 }
 
 .animate-fade-in {
-  animation: fade-in 300ms ease-out both;
+  animation: fade-in 300ms ease-out backwards;
 }
 
 .animate-fade-out {
@@ -199,11 +206,11 @@
 }
 
 .animate-slide-in-right {
-  animation: slide-in-right 350ms ease-out both;
+  animation: slide-in-right 350ms ease-out backwards;
 }
 
 .animate-slide-in-left {
-  animation: slide-in-left 350ms ease-out both;
+  animation: slide-in-left 350ms ease-out backwards;
 }
 
 .animate-progress-fill {
@@ -216,7 +223,7 @@
 }
 
 .animate-scale-in {
-  animation: scale-in 220ms ease-out both;
+  animation: scale-in 220ms ease-out backwards;
 }
 
 .animate-float {
@@ -228,7 +235,7 @@
 }
 
 .animate-stagger-in {
-  animation: stagger-in 500ms ease-out both;
+  animation: stagger-in 500ms ease-out backwards;
 }
 
 .animate-pulse-dot {
@@ -236,11 +243,11 @@
 }
 
 .animate-reveal-line {
-  animation: reveal-line 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: reveal-line 500ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-slide-up-fade {
-  animation: slide-up-fade 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: slide-up-fade 600ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* --- Card lift au hover (Pipeline / cards) --- */

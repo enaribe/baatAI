@@ -18,7 +18,9 @@ export function Stepper({ current, total, labels, onJump }: StepperProps) {
       >
         étape {current}/{total}
       </span>
-      <div className="flex gap-1">
+      {/* Barres en currentColor : text-[#f7f8f8] est remappé en mode clair
+          (theme-remap.css) et restauré dans les zones restées sombres. */}
+      <div className="flex gap-1 text-[#f7f8f8]">
         {Array.from({ length: total }).map((_, i) => {
           const filled = i + 1 <= current
           const canJump = onJump && i + 1 <= current
@@ -28,12 +30,12 @@ export function Stepper({ current, total, labels, onJump }: StepperProps) {
               type="button"
               title={labels?.[i]}
               onClick={() => (canJump ? onJump?.(i + 1) : undefined)}
-              className="rounded-sm border-0 p-0"
+              aria-label={labels?.[i] ?? `Étape ${i + 1}`}
+              className={`rounded-sm border-0 p-0 bg-current ${filled ? '' : 'opacity-20'}`}
               style={{
                 width: 22,
                 height: 3,
                 cursor: canJump ? 'pointer' : 'default',
-                background: filled ? '#f7f8f8' : 'rgba(255,255,255,0.1)',
               }}
             />
           )

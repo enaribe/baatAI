@@ -123,6 +123,10 @@ html[data-theme='dark'] {
   --t-accent-muted-bg: rgba(113, 112, 255, 0.08);
   --t-accent-muted-border: rgba(113, 112, 255, 0.22);
   --t-accent-text: #828fff;
+  --t-accent-ring: rgba(113, 112, 255, 0.28);  /* halo de focus des champs */
+
+  /* Champs et cartes à choisir (fond distinct de la page dans les deux thèmes) */
+  --t-input-bg: rgba(255, 255, 255, 0.03);
 
   /* Sémantique */
   --t-success: #10b981;
@@ -191,6 +195,10 @@ html[data-theme='light'] {
   --t-accent-muted-bg: rgba(94, 106, 210, 0.08);
   --t-accent-muted-border: rgba(94, 106, 210, 0.22);
   --t-accent-text: #4e5bbf;
+  --t-accent-ring: rgba(94, 106, 210, 0.22);
+
+  /* Champs et cartes à choisir : blancs sur la page blanche, détachés par la bordure */
+  --t-input-bg: #ffffff;
 
   /* Sémantique */
   --t-success: #059669;

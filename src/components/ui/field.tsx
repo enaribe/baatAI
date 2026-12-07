@@ -12,6 +12,8 @@ interface FieldProps {
   rightSlot?: ReactNode
   required?: boolean
   autoFocus?: boolean
+  /** Valeur affichée mais non modifiable (ex. email imposé par une invitation). */
+  readOnly?: boolean
   id?: string
 }
 
@@ -30,6 +32,7 @@ export function Field({
   rightSlot,
   required,
   autoFocus,
+  readOnly,
   id,
 }: FieldProps) {
   const [focus, setFocus] = useState(false)
@@ -57,9 +60,9 @@ export function Field({
       <div
         className="flex items-center gap-2 rounded-md px-3 py-[9px]"
         style={{
-          background: 'var(--t-surface)',
-          border: `1px solid ${focus ? 'var(--t-accent)' : 'var(--t-border)'}`,
-          outline: focus ? '3px solid var(--t-accent-muted-bg)' : '3px solid transparent',
+          background: readOnly ? 'var(--t-surface-2)' : 'var(--t-surface)',
+          border: `1px solid ${focus && !readOnly ? 'var(--t-accent)' : 'var(--t-border)'}`,
+          outline: focus && !readOnly ? '3px solid var(--t-accent-muted-bg)' : '3px solid transparent',
           outlineOffset: '0px',
           transition: 'border-color 120ms, outline-color 120ms',
         }}
@@ -78,12 +81,14 @@ export function Field({
           onFocus={() => setFocus(true)}
           onBlur={() => setFocus(false)}
           autoFocus={autoFocus}
+          readOnly={readOnly}
+          aria-readonly={readOnly || undefined}
           className="flex-1 bg-transparent outline-none text-[14px]"
           style={{
             fontFamily: 'var(--font-body)',
             fontFeatureSettings: "'cv01','ss03'",
             lineHeight: 1.4,
-            color: 'var(--t-fg)',
+            color: readOnly ? 'var(--t-fg-2)' : 'var(--t-fg)',
             border: 'none',
             boxShadow: 'none',
             appearance: 'none',

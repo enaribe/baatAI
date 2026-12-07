@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react'
 import { NavLink, useNavigate, Navigate } from 'react-router-dom'
-import { LayoutDashboard, Mic, Wallet, CheckSquare, Mail, User, LogOut, Loader2, Bell, Sun, Moon } from 'lucide-react'
+import { LayoutDashboard, Mic, Wallet, Mail, User, LogOut, Loader2, Bell, Sun, Moon } from 'lucide-react'
 import { useAuth } from '../../hooks/use-auth'
 import { useDarkMode } from '../../hooks/use-dark-mode'
 import { useSpeakerProfile } from '../../hooks/use-speaker-profile'
@@ -17,7 +17,8 @@ const navItems = [
   { to: '/speaker/dashboard', icon: LayoutDashboard, label: 'Accueil' },
   { to: '/speaker/projects', icon: Mic, label: 'Projets' },
   { to: '/speaker/invitations', icon: Mail, label: 'Invitations' },
-  { to: '/speaker/validate', icon: CheckSquare, label: 'Valider' },
+  // « Valider » (pairs) retiré : file d'attente inopérante et récompense mal
+  // conçue (cf. CLAUDE.md, dette). La route reste, redirigée vers l'accueil.
   { to: '/speaker/wallet', icon: Wallet, label: 'Mes gains' },
   { to: '/speaker/notifications', icon: Bell, label: 'Notifications', showUnread: true },
 ] as const
