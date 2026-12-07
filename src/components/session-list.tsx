@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react'
 import {
-  Link2, Check, Plus, Loader2, Trash2, AlertTriangle, X,
+  Loader2, Trash2, AlertTriangle, X,
   ChevronDown, Circle, CircleCheck, CircleDashed, Clock,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -11,58 +11,16 @@ const mono = { fontFamily: 'var(--font-mono)' }
 
 interface SessionListProps {
   sessions: RecordingSession[]
-  projectId: string
   totalPhrases: number
-  onSessionCreated: () => void
   onSessionDeleted: () => void
 }
 
 export function SessionList({
-  sessions, projectId, totalPhrases, onSessionCreated, onSessionDeleted,
+  sessions, totalPhrases, onSessionDeleted,
 }: SessionListProps) {
-  const [showForm, setShowForm] = useState(false)
-  const [creating, setCreating] = useState(false)
-  const [copiedToken, setCopiedToken] = useState<string | null>(null)
-  const [error, setError] = useState('')
-
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState('')
-
-  const [speakerName, setSpeakerName] = useState('')
-  const [gender, setGender] = useState('')
-  const [age, setAge] = useState('')
-  const [dialect, setDialect] = useState('')
-  const [city, setCity] = useState('')
-
-  const handleCreate = useCallback(async () => {
-    setCreating(true)
-    setError('')
-    try {
-      const metadata: Record<string, unknown> = {}
-      if (gender) metadata.gender = gender
-      if (age) metadata.age = parseInt(age, 10)
-      if (dialect) metadata.dialect = dialect
-      if (city) metadata.city = city
-
-      const { error: insertError } = await supabase
-        .from('recording_sessions')
-        .insert({
-          project_id: projectId,
-          speaker_name: speakerName.trim() || null,
-          speaker_metadata: metadata,
-        } as never)
-      if (insertError) throw insertError
-
-      setSpeakerName(''); setGender(''); setAge(''); setDialect(''); setCity('')
-      setShowForm(false)
-      onSessionCreated()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors de la création')
-    } finally {
-      setCreating(false)
-    }
-  }, [projectId, speakerName, gender, age, dialect, city, onSessionCreated])
 
   const handleDelete = useCallback(async (sessionId: string) => {
     setDeletingId(sessionId)
@@ -80,13 +38,6 @@ export function SessionList({
     }
   }, [onSessionDeleted])
 
-  const copyLink = useCallback(async (token: string) => {
-    const url = `${window.location.origin}/record/${token}`
-    await navigator.clipboard.writeText(url)
-    setCopiedToken(token)
-    setTimeout(() => setCopiedToken(null), 2000)
-  }, [])
-
   const sessionToDelete = sessions.find((s) => s.id === confirmDeleteId)
 
   return (
@@ -100,96 +51,7 @@ export function SessionList({
         <span className="text-[11px] text-[#62666d]" style={mono}>
           {sessions.length}
         </span>
-        <button
-          onClick={() => setShowForm(!showForm)}
-          className="ml-auto inline-flex items-center gap-1 h-[26px] px-2.5 text-[12px] rounded-md transition-colors"
-          style={{
-            ...sans,
-            fontWeight: 510,
-            color: 'var(--t-fg)',
-            background: showForm ? 'rgba(255,255,255,0.08)' : 'var(--t-surface-active)',
-            border: '1px solid rgba(255,255,255,0.08)',
-          }}
-        >
-          <Plus className="w-3 h-3" strokeWidth={2} />
-          Nouvelle session
-        </button>
       </div>
-
-      {/* Create form */}
-      {showForm && (
-        <div
-          className="rounded-[8px] p-4 mb-3 animate-scale-in"
-          style={{
-            background: 'var(--t-surface)',
-            border: '1px solid rgba(255,255,255,0.08)',
-          }}
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Nom du locuteur">
-              <TextInput value={speakerName} onChange={setSpeakerName} placeholder="Optionnel" />
-            </Field>
-            <Field label="Genre">
-              <SelectInput
-                value={gender}
-                onChange={setGender}
-                options={[
-                  { value: '', label: 'Sélectionner…' },
-                  { value: 'homme', label: 'Homme' },
-                  { value: 'femme', label: 'Femme' },
-                ]}
-              />
-            </Field>
-            <Field label="Âge">
-              <TextInput type="number" value={age} onChange={setAge} placeholder="Ex : 35" />
-            </Field>
-            <Field label="Dialecte">
-              <TextInput value={dialect} onChange={setDialect} placeholder="Ex : Wolof de Dakar" />
-            </Field>
-            <Field label="Ville">
-              <TextInput value={city} onChange={setCity} placeholder="Ex : Dakar" />
-            </Field>
-          </div>
-
-          {error && (
-            <p
-              className="mt-3 flex items-start gap-2 px-3 py-2 rounded-md text-[12px] text-[#fca5a5]"
-              style={{
-                ...sans,
-                background: 'var(--t-danger-muted-bg)',
-                border: '1px solid var(--t-danger-muted-border)',
-              }}
-            >
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              {error}
-            </p>
-          )}
-
-          <div className="flex justify-end gap-2 mt-4">
-            <button
-              onClick={() => setShowForm(false)}
-              className="h-[30px] px-3 text-[12px] rounded-md text-[#d0d6e0] hover:bg-[rgba(255,255,255,0.04)] transition-colors"
-              style={{ ...sans, fontWeight: 510 }}
-            >
-              Annuler
-            </button>
-            <button
-              onClick={handleCreate}
-              disabled={creating}
-              className="inline-flex items-center gap-1.5 h-[30px] px-3 text-[12px] rounded-md transition-colors disabled:opacity-40"
-              style={{
-                ...sans,
-                fontWeight: 510,
-                color: '#ffffff',
-                background: '#5e6ad2',
-              }}
-            >
-              {creating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" strokeWidth={2} />}
-              Créer la session
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Liste */}
       {sessions.length === 0 ? (
@@ -208,8 +70,6 @@ export function SessionList({
               session={session}
               totalPhrases={totalPhrases}
               last={idx === sessions.length - 1}
-              copiedToken={copiedToken}
-              onCopy={() => copyLink(session.token)}
               onDelete={() => { setConfirmDeleteId(session.id); setDeleteError('') }}
               isDeleting={deletingId === session.id}
             />
@@ -310,13 +170,11 @@ export function SessionList({
 /* ---------- SessionRow ---------- */
 
 function SessionRow({
-  session, totalPhrases, last, copiedToken, onCopy, onDelete, isDeleting,
+  session, totalPhrases, last, onDelete, isDeleting,
 }: {
   session: RecordingSession
   totalPhrases: number
   last: boolean
-  copiedToken: string | null
-  onCopy: () => void
   onDelete: () => void
   isDeleting: boolean
 }) {
@@ -365,30 +223,6 @@ function SessionRow({
         >
           {cfg.label}
         </span>
-
-        <button
-          onClick={onCopy}
-          className="inline-flex items-center gap-1 h-[26px] px-2 text-[11px] rounded-md transition-colors"
-          style={{
-            ...sans,
-            fontWeight: 510,
-            color: copiedToken === session.token ? 'var(--t-success)' : 'var(--t-fg-2)',
-            background: 'var(--t-surface)',
-            border: '1px solid rgba(255,255,255,0.08)',
-          }}
-        >
-          {copiedToken === session.token ? (
-            <>
-              <Check className="w-3 h-3" strokeWidth={2} />
-              Copié
-            </>
-          ) : (
-            <>
-              <Link2 className="w-3 h-3" strokeWidth={1.75} />
-              Copier lien
-            </>
-          )}
-        </button>
 
         <button
           onClick={onDelete}
@@ -442,60 +276,6 @@ function SessionRow({
 
 /* ---------- Helpers ---------- */
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <label className="block text-[11px] text-[#d0d6e0] mb-1" style={{ ...sans, fontWeight: 510 }}>
-        {label}
-      </label>
-      {children}
-    </div>
-  )
-}
-
-function TextInput({
-  value, onChange, placeholder, type = 'text',
-}: {
-  value: string
-  onChange: (v: string) => void
-  placeholder?: string
-  type?: string
-}) {
-  return (
-    <input
-      type={type}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      className="w-full h-[32px] px-3 text-[13px] text-[#f7f8f8] placeholder:text-[#62666d] rounded-md bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.08)] focus:outline-none focus:border-[rgba(255,255,255,0.22)] transition-colors"
-      style={sans}
-    />
-  )
-}
-
-function SelectInput({
-  value, onChange, options,
-}: {
-  value: string
-  onChange: (v: string) => void
-  options: { value: string; label: string }[]
-}) {
-  return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-full h-[32px] px-3 text-[13px] text-[#f7f8f8] rounded-md bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.08)] focus:outline-none focus:border-[rgba(255,255,255,0.22)] transition-colors appearance-none cursor-pointer"
-      style={sans}
-    >
-      {options.map((opt) => (
-        <option key={opt.value} value={opt.value} className="bg-[#191a1b] text-[#f7f8f8]">
-          {opt.label}
-        </option>
-      ))}
-    </select>
-  )
-}
-
 function EmptyState() {
   return (
     <div className="flex flex-col items-center justify-center py-12 text-center">
@@ -509,7 +289,7 @@ function EmptyState() {
         <X className="w-4 h-4 text-[#8a8f98]" strokeWidth={1.5} />
       </div>
       <p className="text-[13px] text-[#8a8f98]" style={sans}>
-        Aucune session. Créez-en une pour commencer les enregistrements.
+        Aucune session. Une session s'ouvre quand un locuteur invité commence à enregistrer.
       </p>
     </div>
   )

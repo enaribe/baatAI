@@ -39,13 +39,16 @@ export function useSpeakerInvitations(speakerId: string | undefined): UseSpeaker
 
   useEffect(() => { fetch() }, [fetch])
 
+  // RPC respond_to_invitation (070) : seul le statut change, invitation
+  // expirée ou annulée refusée. L'UPDATE direct permettait de changer de projet.
   const respond = useCallback(async (id: string, status: 'accepted' | 'declined') => {
-    type DbResult = Promise<{ error: { message: string } | null }>
-    const { error: err } = await (supabase
-      .from('project_invitations')
-      .update({ status, responded_at: new Date().toISOString() } as unknown as never)
-      .eq('id', id) as unknown as DbResult)
+    const { data, error: err } = await (supabase.rpc as unknown as (
+      fn: string, args: Record<string, unknown>,
+    ) => Promise<{ data: { success?: boolean; error?: string } | null; error: { message: string } | null }>)(
+      'respond_to_invitation', { p_invitation_id: id, p_accept: status === 'accepted' },
+    )
     if (err) return { error: err.message }
+    if (data?.error) return { error: data.error }
     await fetch()
     return { error: null }
   }, [fetch])

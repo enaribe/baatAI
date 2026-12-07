@@ -78,22 +78,26 @@ export function SpeakerInvitationDetailPage() {
   const decline = async () => {
     setAction('declining')
     setActionError(null)
-    const { error: err } = await (supabase
-      .from('project_invitations')
-      .update({ status: 'declined', responded_at: new Date().toISOString() } as unknown as never)
-      .eq('id', invitation.id) as unknown as Promise<{ error: { message: string } | null }>)
-    if (err) { setActionError(err.message); setAction('idle'); return }
+    const { data, error: err } = await (supabase.rpc as unknown as (
+      fn: string, args: Record<string, unknown>,
+    ) => Promise<{ data: { success?: boolean; error?: string } | null; error: { message: string } | null }>)(
+      'respond_to_invitation', { p_invitation_id: invitation.id, p_accept: false },
+    )
+    const message = err?.message ?? data?.error
+    if (message) { setActionError(message); setAction('idle'); return }
     await refetch(); setAction('idle')
   }
 
   const accept = async () => {
     setAction('accepting')
     setActionError(null)
-    const { error: err } = await (supabase
-      .from('project_invitations')
-      .update({ status: 'accepted', responded_at: new Date().toISOString() } as unknown as never)
-      .eq('id', invitation.id) as unknown as Promise<{ error: { message: string } | null }>)
-    if (err) { setActionError(err.message); setAction('idle'); return }
+    const { data, error: err } = await (supabase.rpc as unknown as (
+      fn: string, args: Record<string, unknown>,
+    ) => Promise<{ data: { success?: boolean; error?: string } | null; error: { message: string } | null }>)(
+      'respond_to_invitation', { p_invitation_id: invitation.id, p_accept: true },
+    )
+    const message = err?.message ?? data?.error
+    if (message) { setActionError(message); setAction('idle'); return }
     await refetch(); setAction('idle')
   }
 

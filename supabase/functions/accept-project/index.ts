@@ -28,11 +28,12 @@ Deno.serve(async (req) => {
     // 1. Le profile global doit avoir role='speaker'
     const { data: profile } = await admin
       .from('profiles')
-      .select('role')
+      .select('role, status')
       .eq('id', user.id)
       .single()
 
     if (!profile) return json({ data: null, error: 'Profil introuvable' }, 404)
+    if (profile.status !== 'active') return json({ data: null, error: 'Compte suspendu' }, 403)
     if (profile.role !== 'speaker') {
       return json({ data: null, error: 'Seuls les locuteurs peuvent accepter un projet' }, 403)
     }
@@ -60,6 +61,28 @@ Deno.serve(async (req) => {
 
     if (!project) return json({ data: null, error: 'Projet introuvable' }, 404)
     if (project.status !== 'active') return json({ data: null, error: 'Projet non actif' }, 400)
+
+    // Droit d'accès : projet public, ou invitation de CE locuteur sur CE
+    // projet, en attente non expirée ou déjà acceptée. Avant, connaître
+    // l'identifiant d'un projet privé suffisait pour y enregistrer.
+    const { data: invitation } = await admin
+      .from('project_invitations')
+      .select('id, status, expires_at')
+      .eq('project_id', project_id)
+      .eq('speaker_id', user.id)
+      .maybeSingle()
+
+    const invitationValid = !!invitation && (
+      invitation.status === 'accepted'
+      || (invitation.status === 'pending'
+        && (!invitation.expires_at || new Date(invitation.expires_at) > new Date()))
+    )
+    if (!project.is_public && !invitationValid) {
+      return json({ data: null, error: 'Ce projet est sur invitation uniquement' }, 403)
+    }
+    if (invitation_id && invitation && invitation_id !== invitation.id) {
+      return json({ data: null, error: 'Invitation invalide' }, 400)
+    }
 
     // Vérifier matching langue
     if (project.required_languages?.length > 0) {
@@ -98,12 +121,15 @@ Deno.serve(async (req) => {
     }
 
     // Marquer l'invitation comme acceptée si applicable
-    if (invitation_id) {
-      await admin
+    // Seulement depuis « en attente » : une invitation annulée par le client
+    // ne doit pas redevenir acceptée.
+    if (invitation && invitation.status === 'pending') {
+      const { error: invErr } = await admin
         .from('project_invitations')
         .update({ status: 'accepted', responded_at: new Date().toISOString() })
-        .eq('id', invitation_id)
-        .eq('speaker_id', user.id)
+        .eq('id', invitation.id)
+        .eq('status', 'pending')
+      if (invErr) console.error('accept-project invitation update error:', invErr)
     }
 
     return json({ data: { session_id: newSession.id }, error: null })

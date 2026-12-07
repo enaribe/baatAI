@@ -65,17 +65,21 @@ Deno.serve(async (req) => {
       return json({ error: 'Erreur lors de la suspension' }, 500)
     }
 
-    // Force la déconnexion en supprimant les sessions actives
-    try {
-      // @ts-expect-error : typage admin auth
-      await auth.admin.auth.admin.signOut(body.user_id, 'global')
-    } catch (e) {
-      console.warn('signOut after suspend failed (non-blocking):', e)
+    // Coupe l'accès : un compte banni ne peut plus rafraîchir sa session ni
+    // en ouvrir une. (L'ancien signOut(user_id) attendait un JWT, pas un id :
+    // il échouait en silence et le compte gardait l'accès.) Le jeton d'accès
+    // déjà émis reste valide jusqu'à son expiration (1 h au plus) ; les
+    // fonctions sensibles vérifient aussi profiles.status.
+    const { error: banErr } = await auth.admin.auth.admin.updateUserById(body.user_id, {
+      ban_duration: '876000h',
+    })
+    if (banErr) {
+      console.error('suspend-account ban error:', banErr)
+      return json({ error: "Statut mis à jour, mais l'accès n'a pas pu être coupé. Réessayez." }, 500)
     }
 
     // Email de suspension (non-bloquant) — on récupère l'email via auth admin
     try {
-      // @ts-expect-error : typage admin auth
       const { data: userInfo } = await auth.admin.auth.admin.getUserById(body.user_id)
       const targetEmail = userInfo?.user?.email
       if (targetEmail) {

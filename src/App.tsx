@@ -19,7 +19,6 @@ const DashboardPage = lazy(() => import('./pages/dashboard-page').then(m => ({ d
 const NewProjectPage = lazy(() => import('./pages/new-project-page').then(m => ({ default: m.NewProjectPage })))
 const ProjectPage = lazy(() => import('./pages/project-page').then(m => ({ default: m.ProjectPage })))
 const SubtopicEditPage = lazy(() => import('./pages/subtopic-edit-page').then(m => ({ default: m.SubtopicEditPage })))
-const RecordPage = lazy(() => import('./pages/record-page').then(m => ({ default: m.RecordPage })))
 const SpeakersPage = lazy(() => import('./pages/speakers-page').then(m => ({ default: m.SpeakersPage })))
 const SpeakerDetailPage = lazy(() => import('./pages/speaker-detail-page').then(m => ({ default: m.SpeakerDetailPage })))
 const SpeakerRegisterPage = lazy(() => import('./pages/speaker-register-page').then(m => ({ default: m.SpeakerRegisterPage })))
@@ -32,9 +31,9 @@ const SpeakerInvitationDetailPage = lazy(() => import('./pages/speaker-invitatio
 const SpeakerNotificationsPage = lazy(() => import('./pages/speaker-notifications-page').then(m => ({ default: m.SpeakerNotificationsPage })))
 const AccountPage = lazy(() => import('./pages/account-page').then(m => ({ default: m.AccountPage })))
 const SpeakerWalletPage = lazy(() => import('./pages/speaker-wallet-page').then(m => ({ default: m.SpeakerWalletPage })))
-const SpeakerValidatePage = lazy(() => import('./pages/speaker-validate-page').then(m => ({ default: m.SpeakerValidatePage })))
 const SpeakerProfilePage = lazy(() => import('./pages/speaker-profile-page').then(m => ({ default: m.SpeakerProfilePage })))
 const SpeakerRecordPage = lazy(() => import('./pages/speaker-record-page').then(m => ({ default: m.SpeakerRecordPage })))
+const SpeakerRecordingRedirectPage = lazy(() => import('./pages/speaker-recording-redirect-page').then(m => ({ default: m.SpeakerRecordingRedirectPage })))
 const AdminWithdrawalsPage = lazy(() => import('./pages/admin-withdrawals-page').then(m => ({ default: m.AdminWithdrawalsPage })))
 const AdminDashboardPage = lazy(() => import('./pages/admin/admin-dashboard-page').then(m => ({ default: m.AdminDashboardPage })))
 const AdminRequestsPage = lazy(() => import('./pages/admin/admin-requests-page').then(m => ({ default: m.AdminRequestsPage })))
@@ -66,7 +65,6 @@ export function App() {
             <Route path="/request-access" element={<RequestAccessPage />} />
 
             {/* ── Record token anonyme (compat rétro) ── */}
-            <Route path="/record/:token" element={<RecordPage />} />
 
             {/* ── Locuteur — onboarding (post-inscription, avant validation) ── */}
             <Route
@@ -83,6 +81,16 @@ export function App() {
               element={
                 <ProtectedRoute allowedRoles={['speaker']}>
                   <SpeakerRecordPage />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Cible des notifications de refus : retrouve la session puis ouvre la phrase */}
+            <Route
+              path="/speaker/recordings/:recordingId"
+              element={
+                <ProtectedRoute allowedRoles={['speaker']}>
+                  <SpeakerRecordingRedirectPage />
                 </ProtectedRoute>
               }
             />
@@ -138,11 +146,9 @@ export function App() {
             />
             <Route
               path="/speaker/validate"
-              element={
-                <ProtectedRoute allowedRoles={['speaker']}>
-                  <SpeakerValidatePage />
-                </ProtectedRoute>
-              }
+              // Validation par les pairs suspendue (voir CLAUDE.md, dette) :
+              // un ancien lien ne doit pas ouvrir un écran vide.
+              element={<Navigate to="/speaker/dashboard" replace />}
             />
             <Route
               path="/speaker/profile"

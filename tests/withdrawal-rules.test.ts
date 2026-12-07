@@ -21,13 +21,17 @@ const MIN_WITHDRAWAL_FCFA = 5000
 describe('Montant minimum de retrait', () => {
   it("est appliqué par l'Edge Function request-withdrawal", () => {
     const source = read('supabase/functions/request-withdrawal/index.ts')
-    const match = source.match(/amount_fcfa\s*<\s*(\d+)/)
+    const match = source.match(/MIN_WITHDRAWAL_FCFA\s*=\s*(\d+)/)
 
     expect(
       match,
-      'Le garde-fou `amount_fcfa < <min>` a disparu de request-withdrawal',
+      'La constante MIN_WITHDRAWAL_FCFA a disparu de request-withdrawal',
     ).not.toBeNull()
     expect(Number(match![1])).toBe(MIN_WITHDRAWAL_FCFA)
+    expect(
+      source,
+      'request-withdrawal ne compare plus le montant au seuil',
+    ).toMatch(/amount\s*<\s*MIN_WITHDRAWAL_FCFA/)
   })
 
   it('est appliqué par le hook use-wallet avant tout appel réseau', () => {
@@ -54,7 +58,7 @@ describe('Montant minimum de retrait', () => {
 
   it('est cohérent entre le front et le backend', () => {
     const edge = read('supabase/functions/request-withdrawal/index.ts')
-      .match(/amount_fcfa\s*<\s*(\d+)/)
+      .match(/MIN_WITHDRAWAL_FCFA\s*=\s*(\d+)/)
     const hook = read('src/hooks/use-wallet.ts').match(/amount\s*<\s*(\d+)/)
 
     // Le vrai risque : deux seuils qui divergent sans que rien ne le signale.

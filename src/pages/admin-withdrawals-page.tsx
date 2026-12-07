@@ -60,50 +60,41 @@ export function AdminWithdrawalsPage() {
 
   useEffect(() => { load(); loadCounts() }, [filter]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const approve = async (id: string) => {
+  /*
+   * Toute transition passe par la RPC admin_process_withdrawal (070) : elle
+   * vérifie l'état attendu sous verrou (un retrait payé ne peut plus être
+   * rejeté par un second admin) et, pour un rejet, rembourse le locuteur.
+   */
+  const process = async (id: string, action: 'approve' | 'pay' | 'reject', reason?: string) => {
     setProcessing(id)
-    type DbResult = Promise<{ error: { message: string } | null }>
-    const { error: err } = await (supabase
-      .from('withdrawals')
-      .update({
-        status: 'approved',
-        processed_by: (await supabase.auth.getUser()).data.user?.id ?? null,
-        processed_at: new Date().toISOString(),
-      } as unknown as never)
-      .eq('id', id) as unknown as DbResult)
-    if (err) { setError(err.message); setProcessing(null); return }
-    await load(); await loadCounts()
-    setProcessing(null)
+    setError('')
+    try {
+      const { data, error: rpcErr } = await (supabase.rpc as unknown as (
+        fn: string, args: Record<string, unknown>,
+      ) => Promise<{ data: { success?: boolean; error?: string } | null; error: { message: string } | null }>)(
+        'admin_process_withdrawal',
+        { p_withdrawal_id: id, p_action: action, p_reason: reason ?? null },
+      )
+      if (rpcErr) throw new Error(rpcErr.message)
+      if (data?.error) throw new Error(data.error)
+      if (action === 'reject') setShowRejectInput(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Action impossible')
+    } finally {
+      await load(); await loadCounts()
+      setProcessing(null)
+    }
   }
 
-  const markPaid = async (id: string) => {
-    setProcessing(id)
-    type DbResult = Promise<{ error: { message: string } | null }>
-    const { error: err } = await (supabase
-      .from('withdrawals')
-      .update({ status: 'paid', processed_at: new Date().toISOString() } as unknown as never)
-      .eq('id', id) as unknown as DbResult)
-    if (err) { setError(err.message); setProcessing(null); return }
-    await load(); await loadCounts()
-    setProcessing(null)
-  }
-
-  const reject = async (id: string) => {
-    setProcessing(id)
-    type DbResult = Promise<{ error: { message: string } | null }>
-    const { error: err } = await (supabase
-      .from('withdrawals')
-      .update({
-        status: 'rejected',
-        rejection_reason: rejectReason[id] || null,
-        processed_by: (await supabase.auth.getUser()).data.user?.id ?? null,
-        processed_at: new Date().toISOString(),
-      } as unknown as never)
-      .eq('id', id) as unknown as DbResult)
-    if (err) { setError(err.message); setProcessing(null); return }
-    setShowRejectInput(null)
-    await load(); await loadCounts()
-    setProcessing(null)
+  const approve = (id: string) => process(id, 'approve')
+  const markPaid = (id: string) => process(id, 'pay')
+  const reject = (id: string) => {
+    const reason = (rejectReason[id] ?? '').trim()
+    if (!reason) {
+      setError('Indiquez le motif du rejet : il est communiqué au locuteur, qui est remboursé.')
+      return
+    }
+    void process(id, 'reject', reason)
   }
 
   const tabs: { key: WithdrawalStatus; label: string }[] = [
@@ -323,7 +314,7 @@ function Row({
               type="text"
               value={rejectReason}
               onChange={(e) => onChangeRejectReason(e.target.value)}
-              placeholder="Motif du rejet (optionnel)"
+              placeholder="Motif du rejet (obligatoire, le locuteur est remboursé)"
               className="flex-1 h-[30px] px-3 text-[12px] text-[#f7f8f8] placeholder:text-[#62666d] rounded-md bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.08)] focus:outline-none focus:border-[rgba(239,68,68,0.4)]"
               style={sans}
             />

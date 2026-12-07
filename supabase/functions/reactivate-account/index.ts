@@ -54,6 +54,15 @@ Deno.serve(async (req) => {
       return json({ error: 'Erreur lors de la réactivation' }, 500)
     }
 
+    // Lève le bannissement posé par suspend-account.
+    const { error: unbanErr } = await auth.admin.auth.admin.updateUserById(body.user_id, {
+      ban_duration: 'none',
+    })
+    if (unbanErr) {
+      console.error('reactivate-account unban error:', unbanErr)
+      return json({ error: "Compte réactivé, mais la connexion reste bloquée. Réessayez." }, 500)
+    }
+
     return json({ data: { user_id: body.user_id, status: 'active' } })
   } catch (err) {
     console.error('reactivate-account error:', err)
