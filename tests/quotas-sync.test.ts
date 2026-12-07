@@ -8,7 +8,7 @@ import * as front from '../src/lib/quotas'
 // synchronisés :
 //   1. src/lib/quotas.ts                      (front)
 //   2. supabase/functions/_shared/quotas.ts   (Deno ne peut pas importer le front)
-//   3. les migrations SQL qui les hardcodent  (045, 049, 050, 056)
+//   3. les migrations SQL qui les hardcodent  (045, 049, 050, 056, 072)
 //
 // Rien dans le code n'empêche une divergence, et une divergence ne casse rien
 // visiblement : le front autorise une valeur que la base refuse ensuite, ou
@@ -82,13 +82,14 @@ describe('Synchronisation front ↔ Edge Functions', () => {
 })
 
 describe('Synchronisation avec les migrations SQL', () => {
-  // La migration 056 est la dernière à redéfinir le quota projet. Les fonctions
-  // validate_subtopic et add_manual_subtopic y déclarent `v_quota CONSTANT INT`.
-  it('PROJECT_PHRASE_QUOTA correspond au v_quota de la migration 056', () => {
-    const sql = readFileSync(
-      resolve(root, 'supabase/migrations/056_raise_project_phrase_quota.sql'),
-      'utf-8',
-    )
+  // Migrations qui hardcodent le quota projet (`v_quota CONSTANT INT`) :
+  // 056 (validate_subtopic, add_manual_subtopic) puis 072 (validate_subtopic
+  // redéfinie, trigger enforce_project_phrase_quota sur toute insertion).
+  it.each([
+    '056_raise_project_phrase_quota.sql',
+    '072_phrases_integrity_and_email_budget.sql',
+  ])('PROJECT_PHRASE_QUOTA correspond au v_quota de la migration %s', (file) => {
+    const sql = readFileSync(resolve(root, 'supabase/migrations', file), 'utf-8')
     const declarations = [...sql.matchAll(/v_quota\s+CONSTANT\s+INT\s*:=\s*(\d+)/gi)]
 
     expect(

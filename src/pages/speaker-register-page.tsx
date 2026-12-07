@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../hooks/use-auth'
 import { supabase } from '../lib/supabase'
+import { saveSpeakerProfile } from '../lib/speaker-profile-save'
 import { LANGUAGES } from '../lib/languages'
 import { PublicLayout } from '../components/layout/public-layout'
 import { Field } from '../components/ui/field'
@@ -13,6 +14,8 @@ import { Button } from '../components/ui/button'
 import { Stepper } from '../components/ui/stepper'
 import type { Gender } from '../types/database'
 import { parseAuthError, precheckWhitelist } from '../lib/auth-errors'
+import { useAccessInvitation } from '../hooks/use-access-invitation'
+import { InvitationNotice } from '../components/invitation-notice'
 
 type Step = 1 | 2 | 3 | 4 | 5
 
@@ -52,7 +55,29 @@ export function SpeakerRegisterPage() {
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
 
-  if (authLoading) {
+  // Lien de l'email « demande acceptée » : on reprend ce qui a déjà été saisi
+  // (identité, téléphone, ville, genre, langues). Reste le mot de passe.
+  const { invitation, loading: inviteLoading, invalid: inviteInvalid } = useAccessInvitation()
+  const [prefilledFor, setPrefilledFor] = useState<string | null>(null)
+  if (invitation && invitation.role === 'speaker' && prefilledFor !== invitation.email) {
+    setPrefilledFor(invitation.email)
+    const knownLanguages = invitation.languages.filter((code) => code in LANGUAGES)
+    setData((d) => ({
+      ...d,
+      name: invitation.full_name ?? d.name,
+      email: invitation.email,
+      phone: invitation.phone ?? d.phone,
+      city: invitation.city ?? d.city,
+      // La demande accepte aussi « autre » / « ne préfère pas » : seuls homme/femme sont repris.
+      gender: invitation.gender === 'male' || invitation.gender === 'female' ? invitation.gender : d.gender,
+      langs: knownLanguages.length
+        ? Object.fromEntries(knownLanguages.map((code) => [code, d.langs[code] ?? []]))
+        : d.langs,
+    }))
+  }
+  const emailLocked = invitation?.role === 'speaker'
+
+  if (authLoading || inviteLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--t-bg)]">
         <Loader2 className="w-6 h-6 animate-spin text-[var(--t-fg-2)]" />
@@ -121,10 +146,9 @@ export function SpeakerRegisterPage() {
       return
     }
 
-    const { error: profileError } = await (supabase
-      .from('speaker_profiles')
-      .upsert({
-        id: u.id,
+    let profileError: { message: string } | null = null
+    try {
+      await saveSpeakerProfile(u.id, {
         phone: data.phone.trim() || null,
         gender: data.gender || null,
         date_of_birth: data.dob || null,
@@ -134,7 +158,10 @@ export function SpeakerRegisterPage() {
         bio: data.bio.trim() || null,
         verification_status: 'approved',
         is_available: true,
-      } as unknown as never) as unknown as Promise<{ error: { message: string } | null }>)
+      })
+    } catch (e) {
+      profileError = { message: e instanceof Error ? e.message : 'Erreur lors de l\'enregistrement du profil' }
+    }
 
     if (profileError) {
       setError(profileError.message)
@@ -215,9 +242,14 @@ export function SpeakerRegisterPage() {
         {step === 1 && (
           <>
             <StepTitle title="Votre compte" subtitle="Ces informations servent à vous connecter et vous payer." />
+            {(emailLocked || inviteInvalid) && (
+              <div className="mt-5">
+                <InvitationNotice invalid={inviteInvalid} />
+              </div>
+            )}
             <div className="flex flex-col gap-3.5 mt-6">
               <Field label="Nom complet" icon={<User className="w-3.5 h-3.5" strokeWidth={1.75} />} placeholder="Aminata Diop" required value={data.name} onChange={(v) => update('name', v)} />
-              <Field label="Email" type="email" icon={<Mail className="w-3.5 h-3.5" strokeWidth={1.75} />} placeholder="aminata@exemple.com" required value={data.email} onChange={(v) => update('email', v)} />
+              <Field label="Email" type="email" icon={<Mail className="w-3.5 h-3.5" strokeWidth={1.75} />} placeholder="aminata@exemple.com" required value={data.email} onChange={(v) => update('email', v)} readOnly={emailLocked} hint={emailLocked ? "L'email de votre demande d'accès." : undefined} />
               <Field
                 label="Téléphone"
                 icon={<Phone className="w-3.5 h-3.5" strokeWidth={1.75} />}

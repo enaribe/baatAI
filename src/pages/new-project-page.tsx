@@ -3,12 +3,15 @@ import type { FormEvent, ChangeEvent, DragEvent } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   ArrowLeft, ArrowRight, Upload, FileText, X, Check, Loader2, File,
-  Globe, Lock, Languages, Type, AlertCircle, FolderPlus, Pencil, Sparkles,
+  Globe, Lock, Languages, Type, AlertCircle, FolderPlus, Plus, Pencil, Sparkles,
   Languages as LanguagesIcon,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../hooks/use-auth'
 import { parseTextToPhrases } from '../lib/text-parser'
+import {
+  MAX_PHRASE_DOCUMENTS, mergeDocumentSelection, uploadPhraseDocument,
+} from '../lib/upload-phrase-documents'
 import { Stepper } from '../components/ui/stepper'
 import type { ProjectUsageType } from '../types/database'
 
@@ -27,12 +30,6 @@ const USAGE_OPTIONS: { value: ProjectUsageType; label: string; desc: string }[] 
   { value: 'tts', label: 'TTS', desc: 'Synthèse vocale' },
 ]
 
-const ACCEPTED_EXTENSIONS = ['.txt', '.pdf', '.docx']
-const ACCEPTED_MIME = [
-  'text/plain',
-  'application/pdf',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-]
 const MIN_RATE = 2000
 const STEP_LABELS = ['Infos', 'Phrases', 'Récap']
 
@@ -55,6 +52,26 @@ const IMPORT_TRANSLATE_MAX_MB = IMPORT_DOC_MAX_BYTES / (1024 * 1024)
 const AI_PRESETS = AI_PLAN_PRESETS
 const AI_MIN = AI_PLAN_MIN_TOTAL
 const AI_MAX = AI_PLAN_MAX_TOTAL
+
+/*
+ * Styles partagés, en jetons de thème (--t-*, design-tokens.css) : ils basculent
+ * seuls entre clair et sombre. Ne pas y remettre de rgba(255,255,255,…) en dur :
+ * c'est ce qui rendait les sélections invisibles en mode clair.
+ */
+const FIELD =
+  'w-full text-[14px] text-[var(--t-fg)] placeholder:text-[var(--t-fg-4)] rounded-md bg-[var(--t-input-bg)] border border-[var(--t-border)] hover:border-[var(--t-border-strong)] focus:outline-none focus:border-[var(--t-accent)] focus:ring-[3px] focus:ring-[var(--t-accent-ring)] transition-[border-color,box-shadow]'
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--t-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--t-bg)]'
+const PANEL = 'bg-[var(--t-input-bg)] border border-[var(--t-border)]'
+
+/** Élément à choisir (pastille, carte) : sélectionné = bordure, halo et fond indigo. */
+function choiceClass(active: boolean): string {
+  return `border transition-[background-color,border-color,box-shadow,color] ${FOCUS_RING} ${
+    active
+      ? 'bg-[var(--t-accent-muted-bg)] border-[var(--t-accent)] ring-1 ring-[var(--t-accent)] text-[var(--t-fg)]'
+      : 'bg-[var(--t-input-bg)] border-[var(--t-border)] text-[var(--t-fg-2)] hover:border-[var(--t-border-strong)] hover:bg-[var(--t-surface-hover)] hover:text-[var(--t-fg)]'
+  }`
+}
 
 export function NewProjectPage() {
   const navigate = useNavigate()
@@ -80,8 +97,12 @@ export function NewProjectPage() {
   const [phrasesSource, setPhrasesSource] = useState<PhrasesSource | null>(null)
   const [phrases, setPhrases] = useState<string[]>([])
   const [totalPhrases, setTotalPhrases] = useState(0)
-  const [fileName, setFileName] = useState('')
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  // Plusieurs documents possibles, envoyés l'un après l'autre à la création.
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const hasFiles = selectedFiles.length > 0
+  const filesLabel = selectedFiles.length === 1
+    ? selectedFiles[0]!.name
+    : `${selectedFiles.length} documents`
   const [manualText, setManualText] = useState('')
   const [dragOver, setDragOver] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -110,36 +131,34 @@ export function NewProjectPage() {
     setRequiredLanguages((l) => (l.includes(code) ? l.filter((x) => x !== code) : [...l, code]))
   }
 
-  const isValidFile = (file: File): boolean => {
-    const ext = '.' + file.name.split('.').pop()?.toLowerCase()
-    return ACCEPTED_EXTENSIONS.includes(ext) || ACCEPTED_MIME.includes(file.type)
-  }
-
-  const handleFileSelect = useCallback((file: File) => {
-    if (!isValidFile(file)) {
-      setUploadError('Format non supporté. Utilisez .txt, .pdf ou .docx.')
-      return
-    }
-    setUploadError('')
-    setSelectedFile(file)
-    setFileName(file.name)
+  const handleFilesSelect = useCallback((incoming: File[]) => {
+    if (incoming.length === 0) return
+    setSelectedFiles((current) => {
+      const { files, warning } = mergeDocumentSelection(current, incoming)
+      setUploadError(warning)
+      return files
+    })
     setPhrases([])
     setTotalPhrases(0)
     setPhrasesSource(null)
     setManualText('')
+    // Permet de re-choisir le même fichier après l'avoir retiré.
+    if (fileInputRef.current) fileInputRef.current.value = ''
   }, [])
 
   const handleFileInputChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) handleFileSelect(file)
-  }, [handleFileSelect])
+    handleFilesSelect(Array.from(e.target.files ?? []))
+  }, [handleFilesSelect])
 
   const handleDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
     e.preventDefault()
     setDragOver(false)
-    const file = e.dataTransfer.files?.[0]
-    if (file) handleFileSelect(file)
-  }, [handleFileSelect])
+    handleFilesSelect(Array.from(e.dataTransfer.files ?? []))
+  }, [handleFilesSelect])
+
+  const removeFile = useCallback((index: number) => {
+    setSelectedFiles((files) => files.filter((_, i) => i !== index))
+  }, [])
 
   const handleDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -176,8 +195,7 @@ export function NewProjectPage() {
     setPhrases(parsed)
     setTotalPhrases(parsed.length)
     setPhrasesSource('manual')
-    setSelectedFile(null)
-    setFileName('')
+    setSelectedFiles([])
     setUploadError('')
   }, [manualText])
 
@@ -185,7 +203,7 @@ export function NewProjectPage() {
   // Utilisé pour "Choisir un autre mode" et la suppression d'un fichier.
   const resetSourceOnly = useCallback(() => {
     setPhrases([]); setTotalPhrases(0); setPhrasesSource(null)
-    setFileName(''); setSelectedFile(null); setManualText(''); setUploadError('')
+    setSelectedFiles([]); setManualText(''); setUploadError('')
     setAiTheme('')
     setImportFile(null); setImportTitle(''); setImportError('')
     if (fileInputRef.current) fileInputRef.current.value = ''
@@ -199,7 +217,7 @@ export function NewProjectPage() {
   const canProceedStep0 = name.trim().length > 0 && (isVolunteer || rateValue >= MIN_RATE)
   const canProceedStep1 =
     totalPhrases > 0 ||
-    selectedFile !== null ||
+    hasFiles ||
     (phrasesSource === 'ai' && aiThemeValid && aiCountValid) ||
     (phrasesSource === 'import-translate' && importValid)
 
@@ -229,32 +247,29 @@ export function NewProjectPage() {
       if (projectError) throw projectError
       const project = projectData as unknown as { id: string }
 
+      // Annule la création si l'ajout des phrases échoue. L'échec de ce
+      // nettoyage n'est pas montré (l'erreur d'origine l'est) mais il est tracé :
+      // sinon un projet vide fantôme restait dans le tableau de bord sans indice.
       const rollback = async () => {
-        await supabase.from('projects').delete().eq('id', project.id)
+        const { error: rbErr } = await (supabase.from('projects').delete().eq('id', project.id) as unknown as Promise<{ error: { message: string } | null }>)
+        if (rbErr) console.error('Annulation du projet impossible :', rbErr.message)
       }
 
       try {
-        if (phrasesSource === 'file' && selectedFile) {
+        if (phrasesSource === 'file' && hasFiles) {
           setUploading(true)
-          const { data: { session } } = await supabase.auth.getSession()
-          if (!session) throw new Error('Session expirée, reconnectez-vous.')
-
-          const formData = new FormData()
-          formData.append('file', selectedFile)
-          formData.append('project_id', project.id)
-
-          const fnUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/upload-phrases`
-          const fnRes = await fetch(fnUrl, {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${session.access_token}`,
-              apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
-            },
-            body: formData,
-          })
-          setUploading(false)
-          const fnJson = await fnRes.json()
-          if (!fnRes.ok) throw new Error(fnJson.error ?? 'Erreur du serveur')
+          try {
+            // L'un après l'autre : chaque document s'ajoute à la suite du précédent.
+            for (const file of selectedFiles) {
+              try {
+                await uploadPhraseDocument(file, project.id)
+              } catch (err) {
+                throw new Error(`${file.name} : ${err instanceof Error ? err.message : "échec de l'envoi"}`)
+              }
+            }
+          } finally {
+            setUploading(false)
+          }
         }
 
         if (phrasesSource === 'manual' && phrases.length > 0) {
@@ -342,12 +357,12 @@ export function NewProjectPage() {
   }
 
   const handleStep1Next = useCallback(async () => {
-    if (phrasesSource === null && selectedFile) {
+    if (phrasesSource === null && hasFiles) {
       setPhrasesSource('file')
       setTotalPhrases(-1)
     }
     setStep(2)
-  }, [phrasesSource, selectedFile])
+  }, [phrasesSource, hasFiles])
 
   return (
     <div className="min-h-screen">
@@ -435,17 +450,12 @@ export function NewProjectPage() {
                           key={u.value}
                           type="button"
                           onClick={() => setUsageType(u.value)}
-                          className="px-2 py-2 rounded-md text-left transition-colors"
-                          style={{
-                            ...sans,
-                            fontWeight: 510,
-                            color: on ? 'var(--t-fg)' : 'var(--t-fg-2)',
-                            background: on ? 'rgba(255,255,255,0.06)' : 'var(--t-surface)',
-                            border: `1px solid ${on ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.08)'}`,
-                          }}
+                          aria-pressed={on}
+                          className={`px-3 py-2 rounded-md text-left ${choiceClass(on)}`}
+                          style={{ ...sans, fontWeight: 510 }}
                         >
-                          <div className="text-[12px]">{u.label}</div>
-                          <div className="text-[10px] text-[#8a8f98] mt-0.5">{u.desc}</div>
+                          <div className="text-[13px]">{u.label}</div>
+                          <div className="text-[11px] text-[var(--t-fg-3)] mt-0.5">{u.desc}</div>
                         </button>
                       )
                     })}
@@ -466,7 +476,7 @@ export function NewProjectPage() {
                   value={rateInput}
                   onChange={(e) => setRateInput(e.target.value)}
                   disabled={isVolunteer}
-                  className="w-full h-[36px] pl-3 pr-16 text-[14px] text-[#f7f8f8] rounded-md bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.08)] focus:outline-none focus:border-[rgba(255,255,255,0.22)] tabular-nums"
+                  className={`${FIELD} h-[38px] pl-3 pr-16 tabular-nums`}
                   style={sans}
                 />
                 <span
@@ -477,11 +487,7 @@ export function NewProjectPage() {
                 </span>
               </div>
               <label
-                className="flex items-start gap-2.5 p-3 rounded-md cursor-pointer"
-                style={{
-                  background: 'var(--t-surface)',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                }}
+                className={`flex items-start gap-2.5 p-3 rounded-md cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--t-accent)] ${choiceClass(isVolunteer)}`}
               >
                 <input
                   type="checkbox"
@@ -530,29 +536,13 @@ export function NewProjectPage() {
                       type="button"
                       onClick={() => toggleRequiredLanguage(lang.value)}
                       disabled={isTarget}
-                      className="inline-flex items-center gap-1.5 px-3 h-[28px] rounded-full text-[12px] transition-colors"
-                      style={{
-                        ...sans,
-                        fontWeight: 510,
-                        color: isTarget ? 'var(--t-fg)' : active ? 'var(--t-fg)' : 'var(--t-fg-2)',
-                        background: isTarget
-                          ? 'var(--t-accent-muted-bg)'
-                          : active
-                            ? 'rgba(255,255,255,0.06)'
-                            : 'var(--t-surface)',
-                        border: `1px solid ${
-                          isTarget
-                            ? 'var(--t-accent-muted-border)'
-                            : active
-                              ? 'rgba(255,255,255,0.22)'
-                              : 'rgba(255,255,255,0.08)'
-                        }`,
-                        cursor: isTarget ? 'default' : 'pointer',
-                      }}
+                      aria-pressed={active}
+                      className={`inline-flex items-center gap-1.5 px-3 h-[30px] rounded-full text-[12px] ${choiceClass(active)} ${isTarget ? 'cursor-default' : 'cursor-pointer'}`}
+                      style={{ ...sans, fontWeight: 510 }}
                     >
-                      {active && <Check className="w-3 h-3" strokeWidth={2} />}
+                      {active && <Check className="w-3 h-3 text-[var(--t-accent-text)]" strokeWidth={2.5} />}
                       {lang.label}
-                      {isTarget && <span className="text-[9px] text-[#8a8f98]">(cible)</span>}
+                      {isTarget && <span className="text-[10px] text-[var(--t-fg-3)]">(cible)</span>}
                     </button>
                   )
                 })}
@@ -585,7 +575,7 @@ export function NewProjectPage() {
             </div>
 
             {/* Niveau 1 : choix de la catégorie */}
-            {!selectedFile && phrasesSource === null && phrasesCategory === null && (
+            {!hasFiles && phrasesSource === null && phrasesCategory === null && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <SourceCard
                   active={false}
@@ -606,7 +596,7 @@ export function NewProjectPage() {
             )}
 
             {/* Niveau 2 — catégorie "j'ai déjà" */}
-            {!selectedFile && phrasesSource === null && phrasesCategory === 'have' && (
+            {!hasFiles && phrasesSource === null && phrasesCategory === 'have' && (
               <div className="flex flex-col gap-3">
                 <CategoryHeader
                   title={`J'ai déjà mes phrases en ${languageLabel}`}
@@ -617,8 +607,8 @@ export function NewProjectPage() {
                     active={false}
                     onClick={() => fileInputRef.current?.click()}
                     icon={<Upload className="w-4 h-4" strokeWidth={1.75} />}
-                    title="Uploader un fichier"
-                    desc=".txt, .pdf ou .docx — extraction automatique"
+                    title="Uploader des documents"
+                    desc={`.txt, .pdf ou .docx — jusqu'à ${MAX_PHRASE_DOCUMENTS}, extraction automatique`}
                   />
                   <SourceCard
                     active={false}
@@ -631,6 +621,7 @@ export function NewProjectPage() {
                 <input
                   ref={fileInputRef}
                   type="file"
+                  multiple
                   accept=".txt,.pdf,.docx"
                   onChange={handleFileInputChange}
                   className="hidden"
@@ -639,7 +630,7 @@ export function NewProjectPage() {
             )}
 
             {/* Niveau 2 — catégorie "je veux générer" */}
-            {!selectedFile && phrasesSource === null && phrasesCategory === 'generate' && (
+            {!hasFiles && phrasesSource === null && phrasesCategory === 'generate' && (
               <div className="flex flex-col gap-3">
                 <CategoryHeader
                   title="Je veux que l'IA génère mes phrases"
@@ -703,14 +694,9 @@ export function NewProjectPage() {
                         key={preset}
                         type="button"
                         onClick={() => setAiTotalCount(preset)}
-                        className="px-3 h-[28px] text-[12px] rounded-full transition-colors tabular-nums"
-                        style={{
-                          ...sans,
-                          fontWeight: 510,
-                          color: aiTotalCount === preset ? 'var(--t-fg)' : 'var(--t-fg-2)',
-                          background: aiTotalCount === preset ? 'rgba(255,255,255,0.06)' : 'var(--t-surface)',
-                          border: `1px solid ${aiTotalCount === preset ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.08)'}`,
-                        }}
+                        aria-pressed={aiTotalCount === preset}
+                        className={`px-3 h-[30px] text-[12px] rounded-full tabular-nums ${choiceClass(aiTotalCount === preset)}`}
+                        style={{ ...sans, fontWeight: 510 }}
                       >
                         {preset.toLocaleString('fr-FR')}
                       </button>
@@ -724,7 +710,7 @@ export function NewProjectPage() {
                       step={100}
                       value={aiTotalCount}
                       onChange={(e) => setAiTotalCount(parseInt(e.target.value, 10) || 0)}
-                      className="w-full h-[36px] pl-3 pr-20 text-[14px] text-[#f7f8f8] rounded-md bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.08)] focus:outline-none focus:border-[rgba(255,255,255,0.22)] tabular-nums"
+                      className={`${FIELD} h-[38px] pl-3 pr-20 tabular-nums`}
                       style={sans}
                     />
                     <span
@@ -780,29 +766,19 @@ export function NewProjectPage() {
                     <button
                       type="button"
                       onClick={() => importInputRef.current?.click()}
-                      className="w-full flex items-center justify-center gap-2 h-[80px] rounded-md text-[13px] text-[#d0d6e0] hover:text-[#f7f8f8] transition-colors"
-                      style={{
-                        ...sans,
-                        background: 'var(--t-surface)',
-                        border: '1px dashed rgba(255,255,255,0.15)',
-                      }}
+                      className={`w-full flex items-center justify-center gap-2 h-[80px] rounded-md text-[13px] text-[var(--t-fg-2)] bg-[var(--t-input-bg)] border border-dashed border-[var(--t-border-strong)] hover:border-[var(--t-accent)] hover:text-[var(--t-fg)] hover:bg-[var(--t-accent-muted-bg)] transition-colors ${FOCUS_RING}`}
+                      style={sans}
                     >
                       <Upload className="w-4 h-4" strokeWidth={1.75} />
                       Choisir un fichier .txt ou .md (max {IMPORT_TRANSLATE_MAX_MB} MB)
                     </button>
                   ) : (
-                    <div
-                      className="flex items-center gap-3 p-3 rounded-md"
-                      style={{
-                        background: 'var(--t-surface)',
-                        border: '1px solid rgba(255,255,255,0.08)',
-                      }}
-                    >
+                    <div className={`flex items-center gap-3 p-3 rounded-md ${PANEL}`}>
                       <div
                         className="w-9 h-9 flex items-center justify-center rounded-md shrink-0"
                         style={{
-                          background: 'var(--t-surface-active)',
-                          border: '1px solid rgba(255,255,255,0.05)',
+                          background: 'var(--t-surface-2)',
+                          border: '1px solid var(--t-border-subtle)',
                         }}
                       >
                         <File className="w-4 h-4 text-[#d0d6e0]" strokeWidth={1.75} />
@@ -870,62 +846,80 @@ export function NewProjectPage() {
               </div>
             )}
 
-            {/* Dropzone + fichier sélectionné */}
-            {selectedFile && (
+            {/* Documents sélectionnés + dépôt d'autres documents */}
+            {hasFiles && (
               <div
                 onDrop={handleDrop}
                 onDragOver={handleDragOver}
                 onDragLeave={() => setDragOver(false)}
-                className="rounded-[10px] p-5 transition-colors"
+                className="rounded-[10px] p-3 sm:p-4 flex flex-col gap-2 transition-colors"
                 style={{
-                  background: dragOver ? 'var(--t-accent-muted-bg)' : 'var(--t-surface)',
-                  border: `1px dashed ${dragOver ? 'var(--t-accent-muted-border)' : 'rgba(255,255,255,0.15)'}`,
+                  background: dragOver ? 'var(--t-accent-muted-bg)' : 'var(--t-input-bg)',
+                  border: `1px dashed ${dragOver ? 'var(--t-accent)' : 'var(--t-border-strong)'}`,
                 }}
               >
-                <div className="flex items-center gap-3">
-                  <div
-                    className="w-10 h-10 flex items-center justify-center rounded-md shrink-0"
-                    style={{
-                      background: 'var(--t-surface-active)',
-                      border: '1px solid rgba(255,255,255,0.05)',
-                    }}
-                  >
-                    <File className="w-4 h-4 text-[#d0d6e0]" strokeWidth={1.75} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[13px] text-[#f7f8f8] truncate" style={{ ...sans, fontWeight: 510 }}>
-                      {fileName}
-                    </p>
-                    <p className="text-[11px] text-[#62666d]" style={sans}>
-                      Les phrases seront extraites à la création
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={resetSourceOnly}
-                    className="w-7 h-7 flex items-center justify-center rounded-md text-[#8a8f98] hover:text-[#f7f8f8] hover:bg-[rgba(255,255,255,0.04)] transition-colors"
-                  >
-                    <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </button>
+                <ul className="flex flex-col gap-1.5 list-none p-0 m-0">
+                  {selectedFiles.map((file, i) => (
+                    <li key={`${file.name}:${file.size}`} className="flex items-center gap-3">
+                      <div
+                        className="w-8 h-8 flex items-center justify-center rounded-md shrink-0"
+                        style={{
+                          background: 'var(--t-surface-2)',
+                          border: '1px solid var(--t-border-subtle)',
+                        }}
+                      >
+                        <File className="w-4 h-4 text-[var(--t-fg-2)]" strokeWidth={1.75} />
+                      </div>
+                      <p className="flex-1 min-w-0 text-[13px] text-[var(--t-fg)] truncate m-0" style={{ ...sans, fontWeight: 510 }}>
+                        {file.name}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => (selectedFiles.length === 1 ? resetSourceOnly() : removeFile(i))}
+                        aria-label={`Retirer ${file.name}`}
+                        className="w-7 h-7 flex items-center justify-center rounded-md text-[var(--t-fg-3)] hover:text-[var(--t-fg)] hover:bg-[var(--t-surface)] transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <p className="text-[11px] text-[var(--t-fg-4)] m-0" style={sans}>
+                    Les phrases seront extraites à la création, document par document. Les doublons sont ignorés.
+                  </p>
+                  {selectedFiles.length < MAX_PHRASE_DOCUMENTS && (
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-md text-[12px] text-[var(--t-fg)] bg-[var(--t-surface-active)] hover:bg-[var(--t-surface-2)] transition-colors"
+                      style={{ ...sans, fontWeight: 510 }}
+                    >
+                      <Plus className="w-3 h-3" strokeWidth={2} />
+                      Ajouter un document
+                    </button>
+                  )}
                 </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".txt,.pdf,.docx"
+                  onChange={handleFileInputChange}
+                  className="hidden"
+                />
               </div>
             )}
 
             {/* Saisie manuelle */}
             {phrasesSource === 'manual' && (
               <div className="flex flex-col gap-3">
-                <div
-                  className="rounded-md p-3"
-                  style={{
-                    background: 'var(--t-surface)',
-                    border: '1px solid rgba(255,255,255,0.08)',
-                  }}
-                >
+                <div className={`rounded-md p-3 ${PANEL} hover:border-[var(--t-border-strong)] focus-within:border-[var(--t-accent)] focus-within:ring-[3px] focus-within:ring-[var(--t-accent-ring)] transition-[border-color,box-shadow]`}>
                   <textarea
                     value={manualText}
                     onChange={(e) => setManualText(e.target.value)}
                     placeholder="Collez vos phrases ici, une par ligne…"
-                    className="w-full bg-transparent border-0 outline-none text-[#f7f8f8] text-[13px] resize-y"
+                    className="w-full bg-transparent border-0 outline-none text-[var(--t-fg)] placeholder:text-[var(--t-fg-4)] text-[14px] resize-y"
                     style={{ ...sans, lineHeight: 1.5, minHeight: 180 }}
                   />
                 </div>
@@ -942,14 +936,8 @@ export function NewProjectPage() {
                     type="button"
                     onClick={handleManualParse}
                     disabled={!manualText.trim()}
-                    className="h-[30px] px-3 text-[12px] rounded-md transition-colors disabled:opacity-40"
-                    style={{
-                      ...sans,
-                      fontWeight: 510,
-                      color: 'var(--t-fg)',
-                      background: 'rgba(255,255,255,0.06)',
-                      border: '1px solid rgba(255,255,255,0.15)',
-                    }}
+                    className={`h-[32px] px-3 text-[12px] rounded-md text-[var(--t-fg)] bg-[var(--t-surface-2)] border border-[var(--t-border-strong)] hover:bg-[var(--t-surface-2-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${FOCUS_RING}`}
+                    style={{ ...sans, fontWeight: 510 }}
                   >
                     Parser les phrases
                   </button>
@@ -997,11 +985,7 @@ export function NewProjectPage() {
             </div>
 
             <div
-              className="rounded-[10px]"
-              style={{
-                background: 'var(--t-surface)',
-                border: '1px solid rgba(255,255,255,0.08)',
-              }}
+              className={`rounded-[10px] ${PANEL}`}
             >
               <Summary label="Nom" value={name} onEdit={() => setStep(0)} />
               <SumDivider />
@@ -1032,7 +1016,7 @@ export function NewProjectPage() {
                     : phrasesSource === 'import-translate' && importFile
                       ? `Import + traduction · ${importFile.name} → "${importTitle.trim()}"`
                       : phrasesSource === 'file'
-                        ? `${fileName} (extraction à la création)`
+                        ? `${filesLabel} (extraction à la création)`
                         : totalPhrases > 0
                           ? `${totalPhrases} phrases`
                           : '—'
@@ -1096,13 +1080,13 @@ function Section({
   return (
     <section>
       <div
-        className="text-[11px] text-[#62666d] uppercase mb-3"
+        className="text-[11px] text-[var(--t-fg-3)] uppercase mb-3"
         style={{ ...sans, fontWeight: 510, letterSpacing: '0.04em' }}
       >
         {title}
       </div>
       {subtitle && (
-        <p className="text-[12px] text-[#8a8f98] mb-3" style={sans}>{subtitle}</p>
+        <p className="text-[12px] text-[var(--t-fg-3)] mb-3" style={sans}>{subtitle}</p>
       )}
       <div className="flex flex-col gap-3">{children}</div>
     </section>
@@ -1119,10 +1103,10 @@ function FieldBlock({
 }) {
   return (
     <div>
-      <label className="block text-[12px] text-[#d0d6e0] mb-1.5" style={{ ...sans, fontWeight: 510 }}>
+      <label className="block text-[13px] text-[var(--t-fg)] mb-1.5" style={{ ...sans, fontWeight: 510 }}>
         {label}
-        {required && <span className="text-[#62666d] ml-1">*</span>}
-        {hint && <span className="text-[#62666d] ml-1">· {hint}</span>}
+        {required && <span className="text-[var(--t-accent-text)] ml-1">*</span>}
+        {hint && <span className="text-[var(--t-fg-4)] ml-1" style={{ fontWeight: 400 }}>· {hint}</span>}
       </label>
       {children}
     </div>
@@ -1138,7 +1122,7 @@ function TextInput({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      className="w-full h-[36px] px-3 text-[14px] text-[#f7f8f8] placeholder:text-[#62666d] rounded-md bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.08)] focus:outline-none focus:border-[rgba(255,255,255,0.22)] transition-colors"
+      className={`${FIELD} h-[38px] px-3`}
       style={sans}
     />
   )
@@ -1155,7 +1139,7 @@ function TextArea({
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
       rows={rows}
-      className="w-full px-3 py-2.5 text-[14px] text-[#f7f8f8] placeholder:text-[#62666d] rounded-md bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.08)] focus:outline-none focus:border-[rgba(255,255,255,0.22)] resize-y transition-colors"
+      className={`${FIELD} px-3 py-2.5 resize-y`}
       style={{ ...sans, lineHeight: 1.5 }}
     />
   )
@@ -1168,15 +1152,11 @@ function LangPill({
     <button
       type="button"
       onClick={onClick}
-      className="px-3 h-[28px] text-[12px] rounded-full transition-colors"
-      style={{
-        ...sans,
-        fontWeight: 510,
-        color: active ? 'var(--t-fg)' : 'var(--t-fg-2)',
-        background: active ? 'rgba(255,255,255,0.06)' : 'var(--t-surface)',
-        border: `1px solid ${active ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.08)'}`,
-      }}
+      aria-pressed={active}
+      className={`inline-flex items-center gap-1.5 px-3 h-[30px] text-[12px] rounded-full ${choiceClass(active)}`}
+      style={{ ...sans, fontWeight: 510 }}
     >
+      {active && <Check className="w-3 h-3 text-[var(--t-accent-text)]" strokeWidth={2.5} />}
       {children}
     </button>
   )
@@ -1195,18 +1175,15 @@ function VisibilityCard({
     <button
       type="button"
       onClick={onClick}
-      className="relative flex items-start gap-3 p-3.5 rounded-md text-left transition-colors"
-      style={{
-        background: active ? 'rgba(255,255,255,0.05)' : 'var(--t-surface)',
-        border: `1px solid ${active ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.08)'}`,
-      }}
+      aria-pressed={active}
+      className={`relative flex items-start gap-3 p-3.5 pr-9 rounded-md text-left ${choiceClass(active)}`}
     >
       <span
-        className="w-7 h-7 flex items-center justify-center rounded-md shrink-0 text-[#d0d6e0]"
-        style={{
-          background: 'var(--t-surface-hover)',
-          border: '1px solid rgba(255,255,255,0.05)',
-        }}
+        className={`w-7 h-7 flex items-center justify-center rounded-md shrink-0 border ${
+          active
+            ? 'text-[var(--t-accent-text)] border-[var(--t-accent-muted-border)] bg-[var(--t-input-bg)]'
+            : 'text-[var(--t-fg-2)] border-[var(--t-border-subtle)] bg-[var(--t-surface-2)]'
+        }`}
       >
         {icon}
       </span>
@@ -1214,18 +1191,18 @@ function VisibilityCard({
         <p className="text-[13px] text-[#f7f8f8]" style={{ ...sans, fontWeight: 510 }}>
           {title}
         </p>
-        <p className="text-[11px] text-[#8a8f98] mt-0.5 leading-relaxed" style={sans}>
+        <p className="text-[12px] text-[var(--t-fg-3)] mt-0.5 leading-relaxed" style={sans}>
           {desc}
         </p>
       </div>
-      {active && (
-        <span
-          className="absolute top-3 right-3 w-4 h-4 rounded-full flex items-center justify-center"
-          style={{ background: 'var(--t-fg)' }}
-        >
-          <Check className="w-2.5 h-2.5" strokeWidth={3} style={{ color: 'var(--t-bg)' }} />
-        </span>
-      )}
+      <span
+        aria-hidden="true"
+        className={`absolute top-3 right-3 w-[18px] h-[18px] rounded-full flex items-center justify-center border ${
+          active ? 'bg-[var(--t-accent)] border-[var(--t-accent)]' : 'border-[var(--t-border-strong)]'
+        }`}
+      >
+        {active && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
+      </span>
     </button>
   )
 }
@@ -1265,17 +1242,11 @@ function SourceCard({
     <button
       type="button"
       onClick={onClick}
-      className="relative flex flex-col gap-3 p-5 rounded-md text-left transition-colors min-h-[140px]"
-      style={{
-        background: active ? 'rgba(255,255,255,0.05)' : 'var(--t-surface)',
-        border: `1px solid ${
-          active
-            ? 'rgba(255,255,255,0.22)'
-            : highlight
-              ? 'var(--t-accent-muted-border)'
-              : 'rgba(255,255,255,0.08)'
-        }`,
-      }}
+      className={`relative flex flex-col gap-3 p-5 rounded-md text-left min-h-[140px] ${
+        highlight && !active
+          ? `border transition-[background-color,border-color] ${FOCUS_RING} bg-[var(--t-input-bg)] border-[var(--t-accent-muted-border)] hover:border-[var(--t-accent)] hover:bg-[var(--t-accent-muted-bg)]`
+          : choiceClass(active)
+      }`}
     >
       {highlight && (
         <span
@@ -1284,22 +1255,20 @@ function SourceCard({
             ...sans,
             fontWeight: 590,
             letterSpacing: '0.06em',
-            color: '#7170ff',
-            background: 'rgba(113,112,255,0.08)',
-            border: '1px solid rgba(113,112,255,0.25)',
+            color: 'var(--t-accent-text)',
+            background: 'var(--t-accent-muted-bg)',
+            border: '1px solid var(--t-accent-muted-border)',
           }}
         >
           Nouveau
         </span>
       )}
       <span
-        className="w-9 h-9 flex items-center justify-center rounded-md text-[#f7f8f8]"
-        style={{
-          background: highlight
-            ? 'linear-gradient(135deg, rgba(113,112,255,0.18), rgba(113,112,255,0.04))'
-            : 'linear-gradient(135deg, rgba(255,255,255,0.08), rgba(255,255,255,0.02))',
-          border: `1px solid ${highlight ? 'rgba(113,112,255,0.25)' : 'rgba(255,255,255,0.1)'}`,
-        }}
+        className={`w-9 h-9 flex items-center justify-center rounded-md border ${
+          highlight
+            ? 'text-[var(--t-accent-text)] bg-[var(--t-accent-muted-bg)] border-[var(--t-accent-muted-border)]'
+            : 'text-[var(--t-fg)] bg-[var(--t-surface-2)] border-[var(--t-border)]'
+        }`}
       >
         {icon}
       </span>
@@ -1307,7 +1276,7 @@ function SourceCard({
         <p className="text-[15px] text-[#f7f8f8]" style={{ ...sans, fontWeight: 590, letterSpacing: '-0.1px' }}>
           {title}
         </p>
-        <p className="text-[12px] text-[#8a8f98] mt-1 leading-relaxed" style={sans}>
+        <p className="text-[12px] text-[var(--t-fg-3)] mt-1 leading-relaxed" style={sans}>
           {desc}
         </p>
       </div>
@@ -1339,13 +1308,8 @@ function FooterActions({
         type="button"
         onClick={onNext}
         disabled={nextDisabled}
-        className="inline-flex items-center gap-1.5 h-[36px] px-4 text-[13px] rounded-md transition-colors disabled:opacity-40"
-        style={{
-          ...sans,
-          fontWeight: 510,
-          color: '#ffffff',
-          background: '#5e6ad2',
-        }}
+        className={`inline-flex items-center gap-1.5 h-[36px] px-4 text-[13px] rounded-md text-white bg-[var(--t-accent)] hover:bg-[var(--t-accent-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[var(--t-accent)] ${FOCUS_RING}`}
+        style={{ ...sans, fontWeight: 510 }}
       >
         {nextLabel}
         <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />

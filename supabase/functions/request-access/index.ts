@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { buildCorsHeaders, handlePreflight } from '../_shared/cors.ts'
-import { checkRateLimit } from '../_shared/rate-limit.ts'
+import { checkRateLimitDB } from '../_shared/rate-limit-db.ts'
 import { sendEmail } from '../_shared/email.ts'
 
 interface RequestAccessBody {
@@ -58,7 +58,13 @@ Deno.serve(async (req) => {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
       ?? req.headers.get('x-real-ip')
       ?? 'unknown'
-    if (checkRateLimit(`request-access:${ip}`, { max: 5, windowSec: 3600 })) {
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+    const admin = createClient(supabaseUrl, serviceKey)
+
+    // Persisté en base : la version en mémoire repartait de zéro à chaque
+    // nouvelle instance de la fonction.
+    if (await checkRateLimitDB(admin, `request-access:${ip}`, { max: 5, windowSec: 3600 })) {
       return json({ error: 'Trop de demandes. Réessayez plus tard.' }, 429)
     }
 
@@ -79,10 +85,6 @@ Deno.serve(async (req) => {
     if (role !== 'client' && role !== 'speaker') {
       return json({ error: 'Rôle invalide' }, 400)
     }
-
-    const supabaseUrl = Deno.env.get('SUPABASE_URL')!
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-    const admin = createClient(supabaseUrl, serviceKey)
 
     // Vérifier qu'il n'y a pas déjà une demande en attente pour cet email
     const { data: existing } = await admin

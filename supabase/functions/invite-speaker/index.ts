@@ -1,6 +1,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { canManage, getProjectRole } from '../_shared/project-access.ts'
 import { buildCorsHeaders, handlePreflight } from '../_shared/cors.ts'
+import { sendInvitationEmails } from '../_shared/invitation-email.ts'
+import { checkRateLimitDB, consumeEmailBudget } from '../_shared/rate-limit-db.ts'
+import { createOrReopenInvitation } from '../_shared/invitations.ts'
 
 Deno.serve(async (req) => {
   const corsHeaders = buildCorsHeaders(req)
@@ -37,6 +40,14 @@ Deno.serve(async (req) => {
 
     if (!profile || (profile.role !== 'client' && profile.role !== 'admin')) {
       return json({ error: 'Réservé aux clients' }, 403)
+    }
+
+    // Chaque invitation envoie un email : limité par compte.
+    if (await checkRateLimitDB(admin, `invite-speaker:${user.id}`, { max: 100, windowSec: 3600 })) {
+      return json({ error: 'Trop d\'invitations envoyées, réessayez dans une heure' }, 429)
+    }
+    if (await consumeEmailBudget(admin, user.id, 1)) {
+      return json({ error: 'Limite d\'emails atteinte (500 par heure). Réessayez plus tard.' }, 429)
     }
 
     const body = await req.json() as {
@@ -88,19 +99,6 @@ Deno.serve(async (req) => {
       return json({ error: 'Locuteur introuvable' }, 400)
     }
 
-    // Vérifier qu'une invitation n'existe pas déjà (non expirée)
-    const { data: existing } = await admin
-      .from('project_invitations')
-      .select('id, status')
-      .eq('project_id', project_id)
-      .eq('speaker_id', speaker_id)
-      .neq('status', 'expired')
-      .maybeSingle()
-
-    if (existing) {
-      return json({ error: 'Une invitation est déjà en cours pour ce locuteur' }, 409)
-    }
-
     // Calcul durée estimée : nb phrases × 5s par défaut
     const { count: phraseCount } = await admin
       .from('phrases')
@@ -111,25 +109,33 @@ Deno.serve(async (req) => {
       ? Math.ceil((phraseCount * 5) / 60)
       : null
 
-    // Créer l'invitation avec snapshots
-    const { data: invitation, error: insertErr } = await admin
-      .from('project_invitations')
-      .insert({
+    // Créer l'invitation (ou rouvrir une invitation refusée / expirée / annulée)
+    let invitation: { id: string }
+    try {
+      const res = await createOrReopenInvitation(admin, {
         project_id,
         speaker_id,
         invited_by: user.id,
         message: message ?? null,
-        status: 'pending',
         rate_snapshot_fcfa: project.rate_per_hour_fcfa,
         estimated_duration_minutes: estimatedDurationMinutes,
       })
-      .select('id')
-      .single()
-
-    if (insertErr) {
+      if (res.outcome === 'active') {
+        return json({
+          error: res.status === 'accepted'
+            ? 'Ce locuteur participe déjà au projet'
+            : 'Une invitation est déjà en cours pour ce locuteur',
+        }, 409)
+      }
+      invitation = { id: res.id }
+    } catch (insertErr) {
       console.error('insert invitation error:', insertErr)
-      return json({ error: insertErr.message }, 500)
+      return json({ error: "Erreur lors de l'invitation" }, 500)
     }
+
+    // La notification in-app est créée par trigger (022) ; l'email prévient
+    // le locuteur qui n'ouvre pas l'app.
+    await sendInvitationEmails(admin, [invitation.id])
 
     return json({ data: { invitation_id: invitation.id } })
   } catch (err) {

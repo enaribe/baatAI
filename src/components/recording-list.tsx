@@ -1,11 +1,16 @@
 import { useMemo, useState, useEffect } from 'react'
 import {
-  Mic, XCircle, Clock, Eye, ChevronDown, CircleCheck,
+  Mic, XCircle, Clock, Eye, ChevronDown, CircleCheck, Headphones, AlertTriangle, CircleDot,
 } from 'lucide-react'
 import { AudioPlayer } from './ui/audio-player'
 import { RecordingDetailModal } from './recording-detail-modal'
+import { ReviewQueue } from './review-queue'
 import { supabase } from '../lib/supabase'
-import { translateRejectReasons, translateRecordingStatus } from '../lib/qc-translations'
+import { translateRejectReasons } from '../lib/qc-translations'
+import {
+  REVIEW_STATUS_LABELS, getQualitySignals, getReviewStatus,
+} from '../lib/recording-review'
+import type { ReviewStatus } from '../lib/recording-review'
 import type { Recording, Phrase, RecordingSession } from '../types/database'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -17,59 +22,70 @@ interface RecordingListProps {
   sessions: RecordingSession[]
   /** Rechargement après une revue client. */
   onReviewed?: () => void
+  /** Total réel (project_coverage) : `recordings` est plafonné à 1 000 lignes. */
+  totalCount?: number
 }
 
-type QcFilter = 'all' | 'valid' | 'rejected' | 'processing' | 'failed' | 'to_review' | 'client_rejected'
+/*
+ * Un seul statut par prise (cf. lib/recording-review) : À écouter, Validé,
+ * Refusé, plus les états techniques. Avant, deux axes se mélangeaient dans les
+ * filtres (QC/pairs d'un côté, avis client de l'autre) sans dire lequel comptait.
+ */
+type QcFilter = 'all' | ReviewStatus
 
 const filterLabels: Record<QcFilter, string> = {
   all: 'Tous',
-  valid: 'Validés',
-  rejected: 'Rejetés',
+  to_review: 'À écouter',
+  validated: 'Validés',
+  refused: 'Refusés',
   processing: 'En cours',
   failed: 'Échec',
-  to_review: 'À écouter',
-  client_rejected: 'Refusés par vous',
 }
 
-export function RecordingList({ recordings, phrases, sessions, onReviewed }: RecordingListProps) {
+/*
+ * Colonnes du tableau, une grille par largeur d'écran : les colonnes masquées
+ * (display:none) sortent de la grille, le gabarit doit donc suivre. Ordre :
+ * phrase · locuteur (md) · statut · SNR (sm) · durée (lg) · audio (lg) · détail.
+ * L'audio (bouton + barre + « 0:00 / 0:00 ») demande ~200 px : à 130 px, il
+ * débordait sous le bouton Détail. Largeurs fixes, jamais `auto` : chaque ligne
+ * est sa propre grille, une colonne `auto` n'aurait pas la même largeur dans
+ * l'en-tête (vide) et dans les lignes, d'où un décalage des titres.
+ */
+const ROW_GRID =
+  'grid grid-cols-[minmax(0,1fr)_110px_36px] sm:grid-cols-[minmax(0,1fr)_110px_64px_84px] md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_110px_64px_84px] lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_110px_64px_56px_210px_84px]'
+
+export function RecordingList({ recordings, phrases, sessions, onReviewed, totalCount }: RecordingListProps) {
+  const total = Math.max(totalCount ?? 0, recordings.length)
+  const truncated = total > recordings.length
   const [filter, setFilter] = useState<QcFilter>('all')
   const [selected, setSelected] = useState<Recording | null>(null)
+  // File figée à l'ouverture : les prises douteuses d'abord, puis les plus anciennes.
+  const [queue, setQueue] = useState<Recording[] | null>(null)
 
   const phraseMap = useMemo(() => new Map(phrases.map((p) => [p.id, p])), [phrases])
   const sessionMap = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions])
 
   const counts = useMemo(() => {
-    let valid = 0; let rejected = 0; let processing = 0; let failed = 0
-    let toReview = 0; let clientRejected = 0
-    for (const r of recordings) {
-      if (r.processing_status === 'failed') failed++
-      else if (r.processing_status === 'pending' || r.processing_status === 'processing') processing++
-      else if (r.is_valid === true) valid++
-      else if (r.is_valid === false) rejected++
-
-      if (r.client_review === 'rejected') clientRejected++
-      // « À écouter » : le QC automatique est passé, mais personne n'a encore
-      // tranché côté client.
-      else if (r.client_review == null && r.processing_status === 'completed') toReview++
+    const c: Record<QcFilter, number> = {
+      all: recordings.length, to_review: 0, validated: 0, refused: 0, processing: 0, failed: 0,
     }
-    return {
-      all: recordings.length, valid, rejected, processing, failed,
-      to_review: toReview, client_rejected: clientRejected,
-    }
+    for (const r of recordings) c[getReviewStatus(r)]++
+    return c
   }, [recordings])
 
   const filtered = useMemo(() => {
     if (filter === 'all') return recordings
-    return recordings.filter((r) => {
-      if (filter === 'failed') return r.processing_status === 'failed'
-      if (filter === 'processing') return r.processing_status === 'pending' || r.processing_status === 'processing'
-      if (filter === 'valid') return r.processing_status === 'completed' && r.is_valid === true
-      if (filter === 'rejected') return r.processing_status === 'completed' && r.is_valid === false
-      if (filter === 'client_rejected') return r.client_review === 'rejected'
-      if (filter === 'to_review') return r.client_review == null && r.processing_status === 'completed'
-      return true
-    })
+    return recordings.filter((r) => getReviewStatus(r) === filter)
   }, [recordings, filter])
+
+  const openQueue = () => {
+    const toReview = recordings
+      .filter((r) => getReviewStatus(r) === 'to_review')
+      .sort((a, b) =>
+        getQualitySignals(b).length - getQualitySignals(a).length
+        || a.uploaded_at.localeCompare(b.uploaded_at))
+    setQueue(toReview)
+  }
 
   if (recordings.length === 0) {
     return (
@@ -89,8 +105,22 @@ export function RecordingList({ recordings, phrases, sessions, onReviewed }: Rec
           Enregistrements
         </span>
         <span className="text-[11px] text-[#62666d]" style={mono}>
-          {counts.all}
+          {total}
         </span>
+
+        {counts.to_review > 0 && (
+          <button
+            type="button"
+            onClick={openQueue}
+            className="inline-flex items-center gap-1.5 h-[26px] px-2.5 text-[12px] rounded-md text-white bg-[var(--t-accent)] hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+            style={{ ...sans, fontWeight: 510 }}
+          >
+            <Headphones className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span className="hidden sm:inline">Écouter à la chaîne</span>
+            <span className="sm:hidden">Écouter</span>
+            <span className="tabular-nums opacity-80" style={mono}>{counts.to_review}</span>
+          </button>
+        )}
 
         <div className="ml-auto flex items-center gap-1 overflow-x-auto">
           {(Object.keys(filterLabels) as QcFilter[]).map((key) => {
@@ -118,6 +148,12 @@ export function RecordingList({ recordings, phrases, sessions, onReviewed }: Rec
         </div>
       </div>
 
+      {truncated && (
+        <p className="mb-3 px-3 py-2 rounded-md text-[12px] text-[#8a8f98]" style={{ ...sans, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' }}>
+          Les {recordings.length.toLocaleString('fr-FR')} prises les plus récentes sont affichées sur {total.toLocaleString('fr-FR')} : les filtres et l'écoute à la chaîne portent sur elles. Les exports et les heures comptent toutes les prises.
+        </p>
+      )}
+
       {filtered.length === 0 ? (
         <EmptyState text="Aucun enregistrement ne correspond à ce filtre." />
       ) : (
@@ -125,18 +161,18 @@ export function RecordingList({ recordings, phrases, sessions, onReviewed }: Rec
           className="rounded-[8px] overflow-hidden"
           style={{
             background: 'var(--t-surface)',
-            border: '1px solid rgba(255,255,255,0.05)',
+            border: '1px solid var(--t-border)',
           }}
         >
           {/* Header row */}
           <div
-            className="grid grid-cols-[minmax(180px,2fr)_120px_120px_80px_70px_130px_70px] gap-3 px-4 py-2.5 text-[10px] text-[#62666d] uppercase"
+            className={`${ROW_GRID} gap-3 px-4 py-2.5 text-[10px] text-[var(--t-fg-3)] uppercase`}
             style={{
               ...sans,
               fontWeight: 510,
               letterSpacing: '0.04em',
               background: 'var(--t-bg-subtle)',
-              borderBottom: '1px solid rgba(255,255,255,0.05)',
+              borderBottom: '1px solid var(--t-border-subtle)',
             }}
           >
             <span>Phrase</span>
@@ -144,8 +180,9 @@ export function RecordingList({ recordings, phrases, sessions, onReviewed }: Rec
             <span>Statut</span>
             <span className="hidden sm:block text-right">SNR</span>
             <span className="hidden lg:block text-right">Durée</span>
-            <span className="hidden lg:block text-right">Audio</span>
-            <span className="text-right">Détail</span>
+            <span className="hidden lg:block">Audio</span>
+            {/* Cellule gardée dans la grille (un sr-only seul, en absolute, en sortirait). */}
+            <span><span className="sr-only">Détail</span></span>
           </div>
 
           {filtered.map((recording, idx) => {
@@ -158,9 +195,9 @@ export function RecordingList({ recordings, phrases, sessions, onReviewed }: Rec
             return (
               <div
                 key={recording.id}
-                className="grid grid-cols-[minmax(180px,2fr)_120px_120px_80px_70px_130px_70px] gap-3 px-4 py-3 items-center hover:bg-[rgba(255,255,255,0.025)] transition-colors"
+                className={`${ROW_GRID} gap-3 px-4 py-3 items-center hover:bg-[var(--t-surface-hover)] transition-colors`}
                 style={{
-                  borderBottom: last ? 'none' : '1px solid rgba(255,255,255,0.04)',
+                  borderBottom: last ? 'none' : '1px solid var(--t-border-subtle)',
                 }}
               >
                 {/* Phrase */}
@@ -217,7 +254,7 @@ export function RecordingList({ recordings, phrases, sessions, onReviewed }: Rec
                 </span>
 
                 {/* Audio */}
-                <div className="hidden lg:block">
+                <div className="hidden lg:block min-w-0">
                   {recording.processed_storage_path ? (
                     <SignedAudioPlayer storagePath={recording.processed_storage_path} bucket="audio-processed" duration={recording.duration_seconds} />
                   ) : recording.raw_storage_path ? (
@@ -228,14 +265,15 @@ export function RecordingList({ recordings, phrases, sessions, onReviewed }: Rec
                 </div>
 
                 {/* Détail */}
-                <div className="text-right">
+                <div className="flex justify-end">
                   <button
+                    type="button"
                     onClick={() => setSelected(recording)}
-                    className="inline-flex items-center gap-1 h-[24px] px-2 text-[11px] rounded-md text-[#8a8f98] hover:text-[#f7f8f8] hover:bg-[rgba(255,255,255,0.04)] transition-colors"
+                    className="inline-flex items-center gap-1.5 h-[30px] px-2.5 text-[12px] rounded-md whitespace-nowrap text-[var(--t-fg-2)] bg-[var(--t-input-bg)] border border-[var(--t-border)] hover:text-[var(--t-fg)] hover:border-[var(--t-border-strong)] hover:bg-[var(--t-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--t-accent)]"
                     style={{ ...sans, fontWeight: 510 }}
                     aria-label="Voir le détail"
                   >
-                    <Eye className="w-3 h-3" strokeWidth={1.75} />
+                    <Eye className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span className="hidden sm:inline">Détail</span>
                   </button>
                 </div>
@@ -243,6 +281,15 @@ export function RecordingList({ recordings, phrases, sessions, onReviewed }: Rec
             )
           })}
         </div>
+      )}
+
+      {queue && (
+        <ReviewQueue
+          queue={queue}
+          phrases={phraseMap}
+          sessions={sessionMap}
+          onClose={(changed) => { setQueue(null); if (changed) onReviewed?.() }}
+        />
       )}
 
       {selected && (
@@ -260,41 +307,41 @@ export function RecordingList({ recordings, phrases, sessions, onReviewed }: Rec
 
 /* ---------- StatusCell ---------- */
 
-function StatusCell({ recording, reasons }: { recording: Recording; reasons: string[] }) {
-  const statusMap: Record<string, { Icon: typeof Clock; color: string }> = {
-    pending: { Icon: Clock, color: '#8a8f98' },
-    processing: { Icon: Clock, color: '#8a8f98' },
-    completed: { Icon: CircleCheck, color: 'var(--t-success)' },
-    failed: { Icon: XCircle, color: 'var(--t-danger-text)' },
-  }
-  const cfg = statusMap[recording.processing_status] ?? statusMap.pending!
-  const { Icon } = cfg
+const STATUS_STYLE: Record<ReviewStatus, { Icon: typeof Clock; color: string }> = {
+  to_review: { Icon: CircleDot, color: 'var(--t-fg-2)' },
+  validated: { Icon: CircleCheck, color: 'var(--t-success)' },
+  refused: { Icon: XCircle, color: 'var(--t-warning)' },
+  processing: { Icon: Clock, color: 'var(--t-fg-3)' },
+  failed: { Icon: XCircle, color: 'var(--t-danger-text)' },
+}
 
-  let effectiveColor = cfg.color
-  if (recording.processing_status === 'completed' && recording.is_valid === false) {
-    effectiveColor = 'var(--t-warning)'
-  }
+function StatusCell({ recording, reasons }: { recording: Recording; reasons: string[] }) {
+  const status = getReviewStatus(recording)
+  const { Icon, color } = STATUS_STYLE[status]
+  const signals = status === 'to_review' ? getQualitySignals(recording) : []
+  // Sous le statut : le motif du client s'il a refusé, sinon un signal
+  // automatique à vérifier, sinon le motif du QC.
+  const detail = recording.client_review === 'rejected' && recording.client_feedback
+    ? recording.client_feedback
+    : signals[0]?.label ?? reasons[0] ?? null
 
   return (
     <div className="flex flex-col gap-1 min-w-0">
       <span
-        className="inline-flex items-center gap-1 text-[11px]"
-        style={{
-          ...sans,
-          fontWeight: 510,
-          color: effectiveColor,
-        }}
+        className="inline-flex items-center gap-1 text-[11px] whitespace-nowrap"
+        style={{ ...sans, fontWeight: 510, color }}
       >
-        <Icon className="w-3 h-3" strokeWidth={2} />
-        {recording.is_valid === false ? 'Rejeté' : translateRecordingStatus(recording.processing_status)}
+        <Icon className="w-3 h-3 shrink-0" strokeWidth={2} />
+        {REVIEW_STATUS_LABELS[status]}
       </span>
-      {reasons.length > 0 && (
+      {detail && (
         <span
-          className="text-[10px] text-[#fbbf24] truncate"
+          className="inline-flex items-center gap-1 text-[10px] text-[var(--t-warning)] truncate"
           style={sans}
-          title={reasons.join(' · ')}
+          title={detail}
         >
-          {reasons[0]}{reasons.length > 1 ? ` +${reasons.length - 1}` : ''}
+          {signals.length > 0 && <AlertTriangle className="w-2.5 h-2.5 shrink-0" strokeWidth={2} />}
+          <span className="truncate">{detail}</span>
         </span>
       )}
     </div>
@@ -325,7 +372,7 @@ function SignedAudioPlayer({ storagePath, bucket, duration }: SignedAudioPlayerP
   }, [storagePath, bucket])
 
   if (!url) return <span className="text-[12px] text-[#3e3e44]">—</span>
-  return <AudioPlayer src={url} className="justify-end" knownDuration={duration ?? undefined} />
+  return <AudioPlayer src={url} className="w-full" knownDuration={duration ?? undefined} />
 }
 
 /* ---------- Helpers ---------- */

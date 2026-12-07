@@ -1,6 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { canManage, getProjectRole } from '../_shared/project-access.ts'
 import { buildCorsHeaders, handlePreflight } from '../_shared/cors.ts'
+import { sendInvitationEmails } from '../_shared/invitation-email.ts'
+import { consumeEmailBudget } from '../_shared/rate-limit-db.ts'
 
 const REMIND_COOLDOWN_HOURS = 7 * 24
 
@@ -73,6 +75,9 @@ Deno.serve(async (req) => {
     if (inv.status !== 'pending') {
       return json({ error: 'Seules les invitations en attente peuvent être rappelées' }, 400)
     }
+    if (await consumeEmailBudget(admin, user.id, 1)) {
+      return json({ error: 'Limite d\'emails atteinte (500 par heure). Réessayez plus tard.' }, 429)
+    }
 
     // Rate limit : 1 rappel par 7 jours
     if (inv.reminded_at) {
@@ -110,6 +115,8 @@ Deno.serve(async (req) => {
           expires_at: inv.expires_at,
         },
       })
+
+    await sendInvitationEmails(admin, [inv.id], 'invitation_reminder')
 
     return json({ data: { invitation_id, reminded_at: now } })
   } catch (err) {

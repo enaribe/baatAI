@@ -3,7 +3,7 @@ import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, FileText, Users, Mic, Package, Loader2, UserPlus, Settings,
   Circle, CircleCheck, CircleDashed, Clock, Archive, Trash2, AlertTriangle,
-  MoreHorizontal, Star, ChevronDown, ChevronRight, Timer, Contact,
+  MoreHorizontal, Star, ChevronDown, ChevronRight, Timer, Contact, ArchiveRestore,
 } from 'lucide-react'
 import { useProject } from '../hooks/use-project'
 import { useRealtimeRecordings } from '../hooks/use-realtime-recordings'
@@ -54,6 +54,8 @@ export function ProjectPage() {
   const { subtopics, loading: subtopicsLoading, refetch: refetchSubtopics } = useSubtopics(id)
   const projectRole = useProjectRole(project)
   const ownerLevel = isOwnerLevel(projectRole)
+  // Des voix enregistrées ne se suppriment pas : on archive (delete_project, 071).
+  const hasRecordings = (coverage?.covered ?? recordings.length) > 0
   const initialTab = (searchParams.get('tab') as Tab | null) ?? 'phrases'
   const [activeTab, setActiveTab] = useState<Tab>(initialTab)
   const [showDeleteModal, setShowDeleteModal] = useState(false)
@@ -71,7 +73,13 @@ export function ProjectPage() {
           title: 'Échec du traitement',
           message: "Un enregistrement n'a pas pu être analysé.",
         })
-      } else if (recording.processing_status === 'completed' && recording.is_valid === false) {
+      } else if (
+        recording.processing_status === 'completed'
+        && recording.is_valid === false
+        // Refus venu du client lui-même (067 : son avis écrit is_valid) :
+        // il vient de le faire, pas besoin de l'en avertir.
+        && recording.client_review == null
+      ) {
         const reasons = translateRejectReasons(recording.rejection_reasons).join(', ') || 'critères QC non atteints'
         notify({ variant: 'warning', title: 'Enregistrement rejeté', message: `Raison : ${reasons}.` })
       }
@@ -85,13 +93,24 @@ export function ProjectPage() {
     onUpdate: handleRecordingUpdate,
   })
 
+  // Suppression par la RPC delete_project (071) : refusée si le projet
+  // contient des enregistrements (la clé étrangère faisait échouer le DELETE
+  // direct avec une erreur SQL brute). On propose alors l'archivage.
   const handleDelete = useCallback(async () => {
     if (!project) return
     setDeleting(true)
     setDeleteError('')
     try {
-      const { error: deleteErr } = await supabase.from('projects').delete().eq('id', project.id)
-      if (deleteErr) throw deleteErr
+      const { data, error: rpcErr } = await (supabase.rpc as unknown as (
+        fn: string, args: Record<string, unknown>,
+      ) => Promise<{ data: { success?: boolean; error?: string; recordings?: number } | null; error: { message: string } | null }>)(
+        'delete_project', { p_project_id: project.id },
+      )
+      if (rpcErr) throw new Error(rpcErr.message)
+      if (data?.error === 'has_recordings') {
+        throw new Error(`Ce projet contient ${data.recordings ?? 'des'} enregistrement(s) : archivez-le plutôt.`)
+      }
+      if (data?.error) throw new Error(data.error)
       navigate('/dashboard')
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : 'Erreur lors de la suppression')
@@ -99,6 +118,34 @@ export function ProjectPage() {
       setDeleting(false)
     }
   }, [project, navigate])
+
+  // Archivé : le projet disparaît des projets proposés aux locuteurs et
+  // n'accepte plus d'enregistrement (submit-recording) ; données et exports restent.
+  const setArchived = useCallback(async (archived: boolean) => {
+    if (!project) return
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      const { error: updErr } = await (supabase
+        .from('projects')
+        .update({ status: archived ? 'archived' : 'active' } as unknown as never)
+        .eq('id', project.id) as unknown as Promise<{ error: { message: string } | null }>)
+      if (updErr) throw new Error(updErr.message)
+      setShowDeleteModal(false)
+      notify({
+        variant: 'success',
+        title: archived ? 'Projet archivé' : 'Projet réactivé',
+        message: archived
+          ? 'Les locuteurs ne peuvent plus y enregistrer. Les données et exports restent disponibles.'
+          : 'Les locuteurs peuvent de nouveau enregistrer.',
+      })
+      await refetch()
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Action impossible')
+    } finally {
+      setDeleting(false)
+    }
+  }, [project, notify, refetch])
 
   if (loading) {
     return (
@@ -136,8 +183,12 @@ export function ProjectPage() {
   // Couverture : on privilégie l'agrégat serveur (project_coverage), précis même
   // à 20 000 phrases ; fallback sur le calcul local tant qu'il n'est pas chargé.
   const totalPhrases = coverage?.total ?? phrases.length
-  const totalRecordings = recordings.length
-  const validRecordings = recordings.filter((r) => r.is_valid === true).length
+  // recordings est plafonné à 1 000 lignes par Supabase : les totaux viennent
+  // de project_coverage (UNIQUE(project_id, phrase_id) : une phrase couverte =
+  // un enregistrement). Sans ça, au-delà de 1 000 prises, les compteurs étaient
+  // faux et l'export pouvait être bloqué (« 0 prise valide »).
+  const totalRecordings = coverage?.covered ?? recordings.length
+  const validRecordings = coverage?.valid ?? recordings.filter((r) => r.is_valid === true).length
   const activeSessions = sessions.filter((s) => s.status === 'active' || s.status === 'pending').length
   const coveredPhrases = coverage?.valid ?? new Set(
     recordings.filter((r) => r.is_valid === true).map((r) => r.phrase_id),
@@ -196,28 +247,41 @@ export function ProjectPage() {
         </button>
 
         <div className="ml-auto flex items-center gap-1.5">
-          {ownerLevel && <button
+          {ownerLevel && project.status !== 'archived' && <button
             onClick={() => setShowDeleteModal(true)}
             className="inline-flex items-center gap-1 h-[28px] px-2.5 text-[12px] rounded-md transition-colors"
             style={{
               ...sans,
               fontWeight: 510,
-              color: 'var(--t-danger-text)',
+              color: hasRecordings ? 'var(--t-fg-2)' : 'var(--t-danger-text)',
               background: 'transparent',
               border: '1px solid transparent',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.background = 'var(--t-danger-muted-bg)'
-              e.currentTarget.style.borderColor = 'var(--t-danger-muted-border)'
+              e.currentTarget.style.background = hasRecordings ? 'rgba(255,255,255,0.04)' : 'var(--t-danger-muted-bg)'
+              e.currentTarget.style.borderColor = hasRecordings ? 'rgba(255,255,255,0.08)' : 'var(--t-danger-muted-border)'
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.background = 'transparent'
               e.currentTarget.style.borderColor = 'transparent'
             }}
           >
-            <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-            Supprimer
+            {hasRecordings
+              ? <Archive className="w-3 h-3" strokeWidth={1.75} />
+              : <Trash2 className="w-3 h-3" strokeWidth={1.75} />}
+            {hasRecordings ? 'Archiver' : 'Supprimer'}
           </button>}
+          {ownerLevel && project.status === 'archived' && (
+            <button
+              onClick={() => void setArchived(false)}
+              disabled={deleting}
+              className="inline-flex items-center gap-1 h-[28px] px-2.5 text-[12px] rounded-md text-[#d0d6e0] border border-[rgba(255,255,255,0.08)] hover:bg-[rgba(255,255,255,0.04)] transition-colors disabled:opacity-40"
+              style={{ ...sans, fontWeight: 510 }}
+            >
+              <ArchiveRestore className="w-3 h-3" strokeWidth={1.75} />
+              Réactiver
+            </button>
+          )}
           <button className="w-[28px] h-[28px] flex items-center justify-center rounded-md text-[#8a8f98] hover:text-[#f7f8f8] hover:bg-[rgba(255,255,255,0.04)] transition-colors">
             <MoreHorizontal className="w-[13px] h-[13px]" strokeWidth={1.75} />
           </button>
@@ -365,6 +429,7 @@ export function ProjectPage() {
                 recordings={recordings}
                 projectId={project.id}
                 onPhrasesAdded={refetch}
+                totalCount={totalPhrases}
               />
             </CollapsibleBlock>
           </div>
@@ -372,19 +437,18 @@ export function ProjectPage() {
         {currentTab === 'sessions' && (
           <SessionList
             sessions={sessions}
-            projectId={project.id}
             totalPhrases={totalPhrases}
-            onSessionCreated={refetch}
             onSessionDeleted={refetch}
           />
         )}
         {currentTab === 'recordings' && (
-          <RecordingList recordings={recordings} phrases={phrases} sessions={sessions} onReviewed={refetch} />
+          <RecordingList recordings={recordings} phrases={phrases} sessions={sessions} onReviewed={refetch} totalCount={totalRecordings} />
         )}
         {currentTab === 'exports' && (
           <ExportPanel
             projectId={project.id}
             exports={exports}
+            usageType={project.usage_type}
             onExportRequested={refetch}
             validRecordingsCount={validRecordings}
           />
@@ -398,12 +462,12 @@ export function ProjectPage() {
       {/* Modal delete */}
       {showDeleteModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in-up"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-fade-in-up"
           style={{ background: 'rgba(0,0,0,0.85)' }}
           onClick={(e) => { if (e.target === e.currentTarget) setShowDeleteModal(false) }}
         >
           <div
-            className="rounded-[12px] p-6 w-full max-w-[420px]"
+            className="rounded-t-2xl sm:rounded-2xl p-6 w-full max-w-[420px] max-h-[92dvh] overflow-y-auto"
             style={{
               background: 'var(--t-modal-bg)',
               border: '1px solid rgba(255,255,255,0.08)',
@@ -425,16 +489,18 @@ export function ProjectPage() {
                   className="text-[15px] text-[#f7f8f8] m-0"
                   style={{ ...sans, fontWeight: 590 }}
                 >
-                  Supprimer ce projet ?
+                  {hasRecordings ? 'Archiver ce projet ?' : 'Supprimer ce projet ?'}
                 </h2>
                 <p className="text-[12px] text-[#8a8f98] mt-1" style={sans}>
-                  Action irréversible.
+                  {hasRecordings ? 'Réversible à tout moment.' : 'Action irréversible.'}
                 </p>
               </div>
             </div>
             <p className="text-[13px] text-[#d0d6e0] mb-3" style={sans}>
               Le projet <span className="text-[#f7f8f8]" style={{ fontWeight: 510 }}>« {project.name} »</span>{' '}
-              sera définitivement supprimé, ainsi que toutes ses phrases, sessions et enregistrements.
+              {hasRecordings
+                ? 'contient des enregistrements, il ne peut donc pas être supprimé. Archivé, il n\'est plus proposé aux locuteurs et n\'accepte plus de prises ; phrases, enregistrements et exports restent consultables.'
+                : 'sera définitivement supprimé, ainsi que toutes ses phrases et sessions.'}
             </p>
             {deleteError && (
               <p
@@ -460,22 +526,24 @@ export function ProjectPage() {
               </button>
               <button
                 type="button"
-                onClick={handleDelete}
+                onClick={hasRecordings ? () => void setArchived(true) : handleDelete}
                 disabled={deleting}
                 className="flex-1 inline-flex items-center justify-center gap-1.5 h-[34px] text-[13px] rounded-md transition-colors disabled:opacity-40"
                 style={{
                   ...sans,
                   fontWeight: 510,
                   color: '#ffffff',
-                  background: '#ef4444',
+                  background: hasRecordings ? '#5e6ad2' : '#ef4444',
                 }}
               >
                 {deleting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : hasRecordings ? (
+                  <Archive className="w-3.5 h-3.5" strokeWidth={1.75} />
                 ) : (
                   <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                 )}
-                {deleting ? 'Suppression…' : 'Supprimer'}
+                {deleting ? 'Un instant…' : hasRecordings ? 'Archiver' : 'Supprimer'}
               </button>
             </div>
           </div>

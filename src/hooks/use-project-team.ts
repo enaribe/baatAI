@@ -46,9 +46,8 @@ export function useProjectTeam(projectId: string | undefined): UseProjectTeamRes
       .from('recording_sessions')
       .select(`
         id, status, total_recorded, created_at, speaker_id,
-        speaker:speaker_profiles!inner(
-          avatar_url, city, is_certified, reliability_score,
-          profile:profiles!inner(full_name)
+        speaker:speaker_profiles(
+          avatar_url, city, is_certified, reliability_score
         )
       `)
       .eq('project_id', projectId)
@@ -65,7 +64,6 @@ export function useProjectTeam(projectId: string | undefined): UseProjectTeamRes
             city: string | null
             is_certified: boolean
             reliability_score: number
-            profile: { full_name: string | null }
           } | null
         }[] | null
         error: { message: string } | null
@@ -77,26 +75,48 @@ export function useProjectTeam(projectId: string | undefined): UseProjectTeamRes
       return
     }
 
+// Noms via la RPC project_speaker_names (064) : un client ne peut pas lire
+// le `profiles` des locuteurs, une jointure profiles!inner vidait la liste.
+    const { data: names, error: namesErr } = await supabase
+      .rpc('project_speaker_names', { p_project_id: projectId }) as unknown as {
+        data: { speaker_id: string; full_name: string | null }[] | null
+        error: { message: string } | null
+      }
+    if (namesErr) {
+      setError(namesErr.message)
+      setLoading(false)
+      return
+    }
+    const nameById = new Map((names ?? []).map(n => [n.speaker_id, n.full_name]))
+
     const sessionIds = (sessions ?? []).map(s => s.id)
     const validatedCounts = new Map<string, number>()
 
     if (sessionIds.length > 0) {
-      // Count validated recordings per session
-      const { data: recs } = await supabase
-        .from('recordings')
-        .select('session_id, is_valid')
-        .in('session_id', sessionIds)
-        .eq('is_valid', true) as unknown as {
-          data: { session_id: string }[] | null
-        }
-      for (const r of recs ?? []) {
-        validatedCounts.set(r.session_id, (validatedCounts.get(r.session_id) ?? 0) + 1)
+      // Comptage exact par session : lire les lignes plafonnait à 1 000
+      // prises validées pour tout le projet (compteurs faux au-delà).
+      let results: (readonly [string, number])[]
+      try {
+        results = await Promise.all(sessionIds.map(async (sid) => {
+        const { count, error: cErr } = await (supabase
+          .from('recordings')
+          .select('id', { count: 'exact', head: true })
+          .eq('session_id', sid)
+          .eq('is_valid', true) as unknown as Promise<{ count: number | null; error: { message: string } | null }>)
+        if (cErr) throw new Error(cErr.message)
+        return [sid, count ?? 0] as const
+        }))
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Erreur de chargement de l\'équipe')
+        setLoading(false)
+        return
       }
+      for (const [sid, n] of results) validatedCounts.set(sid, n)
     }
 
     const team: TeamMember[] = (sessions ?? []).map(s => ({
       speaker_id: s.speaker_id,
-      full_name: s.speaker?.profile?.full_name ?? null,
+      full_name: nameById.get(s.speaker_id) ?? null,
       avatar_url: s.speaker?.avatar_url ?? null,
       city: s.speaker?.city ?? null,
       is_certified: s.speaker?.is_certified ?? false,

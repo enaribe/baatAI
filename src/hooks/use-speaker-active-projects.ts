@@ -32,6 +32,7 @@ interface SessionRow {
     language_label: string | null
     target_language: string
     rate_per_hour_fcfa: number
+    status: string
   } | null
 }
 
@@ -53,7 +54,7 @@ export function useSpeakerActiveProjects(speakerId: string | undefined): UseSpea
     // 1. Sessions en cours (ordre du plus récent)
     const { data: sessions, error: err } = await (supabase
       .from('recording_sessions')
-      .select('id, project_id, status, total_recorded, created_at, project:projects(name, language_label, target_language, rate_per_hour_fcfa)')
+      .select('id, project_id, status, total_recorded, created_at, project:projects(name, language_label, target_language, rate_per_hour_fcfa, status)')
       .eq('speaker_id', speakerId)
       .neq('status', 'completed')
       .order('created_at', { ascending: false }) as unknown as Promise<{
@@ -68,7 +69,11 @@ export function useSpeakerActiveProjects(speakerId: string | undefined): UseSpea
       return
     }
 
-    const rows = sessions ?? []
+    // Projet archivé ou terminé par le client : plus d'enregistrement possible
+    // (submit-recording refuse), on ne le propose plus.
+    const rows = (sessions ?? []).filter(
+      (s) => s.project?.status !== 'archived' && s.project?.status !== 'completed',
+    )
     if (rows.length === 0) {
       setProjects([])
       setLoading(false)

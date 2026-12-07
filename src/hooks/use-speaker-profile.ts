@@ -18,11 +18,13 @@ export function useSpeakerProfile(userId: string | undefined): UseSpeakerProfile
   const fetch = useCallback(async () => {
     if (!userId) { setLoading(false); return }
     setLoading(true)
-    const { data, error: err } = await supabase
-      .from('speaker_profiles')
-      .select('*')
-      .eq('id', userId)
-      .single()
+    // RPC (071) : les colonnes sensibles (téléphone, solde…) ne sont plus
+    // lisibles par un SELECT direct, même sur sa propre ligne.
+    const { data, error: err } = await (supabase
+      .rpc('my_speaker_profile')
+      .maybeSingle() as unknown as Promise<{
+        data: SpeakerProfile | null; error: { message: string; code?: string } | null
+      }>)
     if (err && err.code !== 'PGRST116') setError(err.message)
     setProfile(data ?? null)
     setLoading(false)

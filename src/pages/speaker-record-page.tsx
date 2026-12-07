@@ -1,11 +1,14 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Square, Check, Loader2, AlertCircle, RotateCcw, Mic,
   AlertTriangle, List, ArrowLeft, ArrowRight, Clock, ChevronRight,
   CheckCircle2, Headphones, Trash2,
 } from 'lucide-react'
 import { useRecorder } from '../hooks/use-recorder'
+import { useRecordingPlayback } from '../hooks/use-recording-playback'
+import { useMyHours } from '../hooks/use-my-hours'
+import { formatHours } from '../lib/format-hours'
 import { useAuth } from '../hooks/use-auth'
 import { useWallet } from '../hooks/use-wallet'
 import { getRejectionInfo } from '../lib/qc-translations'
@@ -65,8 +68,65 @@ function mergeQueue(prev: Phrase[], incoming: Phrase[]): Phrase[] {
   return [...byId.values()].sort((a, b) => a.position - b.position)
 }
 
+/* Reprise : la dernière phrase affichée est mémorisée par session sur
+ * l'appareil, pour rouvrir l'écran là où le locuteur s'était arrêté. */
+const lastPhraseKey = (sessionId: string) => `daande:record:last-phrase:${sessionId}`
+
+function readLastPhrase(sessionId: string): string | null {
+  try { return localStorage.getItem(lastPhraseKey(sessionId)) } catch { return null }
+}
+
+function writeLastPhrase(sessionId: string, phraseId: string): void {
+  try { localStorage.setItem(lastPhraseKey(sessionId), phraseId) } catch { /* stockage indisponible */ }
+}
+
+/**
+ * Index de départ. Ordre de priorité :
+ * 1. la phrase demandée (?phrase=, ex. depuis une notification de refus) ;
+ * 2. la dernière phrase affichée sur cet appareil, ou la suivante non
+ *    enregistrée si elle l'a été entre-temps ;
+ * 3. la première non enregistrée après le dernier enregistrement envoyé ;
+ * 4. la première non enregistrée.
+ * Revenir à la phrase 1 à chaque ouverture faisait croire au locuteur que sa
+ * progression était perdue.
+ */
+function pickStartIndex(
+  phrases: Phrase[],
+  recorded: Set<string>,
+  requestedId: string | null,
+  lastViewedId: string | null,
+  lastRecordedId: string | null,
+): number {
+  const indexOf = (id: string | null) => (id ? phrases.findIndex((p) => p.id === id) : -1)
+  const nextUnrecordedFrom = (start: number) => {
+    for (let i = start; i < phrases.length; i++) if (!recorded.has(phrases[i]!.id)) return i
+    return -1
+  }
+
+  const requested = indexOf(requestedId)
+  if (requested >= 0) return requested
+
+  const viewed = indexOf(lastViewedId)
+  if (viewed >= 0) {
+    if (!recorded.has(phrases[viewed]!.id)) return viewed
+    const after = nextUnrecordedFrom(viewed + 1)
+    if (after >= 0) return after
+  }
+
+  const last = indexOf(lastRecordedId)
+  if (last >= 0) {
+    const after = nextUnrecordedFrom(last + 1)
+    if (after >= 0) return after
+  }
+
+  return Math.max(0, nextUnrecordedFrom(0))
+}
+
 export function SpeakerRecordPage() {
   const { sessionId } = useParams<{ sessionId: string }>()
+  const [searchParams] = useSearchParams()
+  // Lu une fois : la phrase demandée ne doit pas rejouer à chaque rendu.
+  const requestedPhraseRef = useRef<string | null>(searchParams.get('phrase'))
   const { user } = useAuth()
   const { refetch: refetchWallet } = useWallet(user?.id)
   const recorder = useRecorder()
@@ -144,6 +204,7 @@ export function SpeakerRecordPage() {
           rejection_reasons: string[] | null
           client_review: 'approved' | 'rejected' | null
           client_feedback: string | null
+          uploaded_at: string
         }
         type ProjectRow = { name: string; rate_per_hour_fcfa: number; language_label: string | null }
 
@@ -162,7 +223,7 @@ export function SpeakerRecordPage() {
         const [claimRes, { data: recordings }, { data: project }] = await Promise.all([
           supabase.rpc('claim_next_phrases', { p_session_id: sessionId, p_batch_size: 20 }) as unknown as Promise<{ data: ClaimedPhrase[] | null; error: { message: string } | null }>,
           supabase.from('recordings')
-            .select('id, phrase_id, processing_status, is_valid, rejection_reasons, client_review, client_feedback')
+            .select('id, phrase_id, processing_status, is_valid, rejection_reasons, client_review, client_feedback, uploaded_at')
             .eq('session_id', sessionId) as unknown as Promise<{ data: RecordingRow[] | null; error: unknown }>,
           supabase.from('projects').select('name, rate_per_hour_fcfa, language_label').eq('id', session.project_id).single() as unknown as Promise<{ data: ProjectRow | null; error: unknown }>,
         ])
@@ -231,11 +292,18 @@ export function SpeakerRecordPage() {
         }
         setPhraseStatuses(statuses)
 
-        const firstUnrecorded = allPhrases.findIndex((p) => !recordedIds.includes(p.id))
-        if (queue.length === 0 && firstUnrecorded < 0) {
+        const recordedSet = new Set(recordedIds)
+        const requestedId = requestedPhraseRef.current
+        const requestedExists = requestedId !== null && allPhrases.some((p) => p.id === requestedId)
+        const firstUnrecorded = allPhrases.findIndex((p) => !recordedSet.has(p.id))
+        if (queue.length === 0 && firstUnrecorded < 0 && !requestedExists) {
           setView('done')
         } else {
-          setCurrentIndex(firstUnrecorded >= 0 ? firstUnrecorded : 0)
+          const lastRecorded = [...recordingRows]
+            .sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at))[0]?.phrase_id ?? null
+          setCurrentIndex(pickStartIndex(
+            allPhrases, recordedSet, requestedId, readLastPhrase(session.id), lastRecorded,
+          ))
           setView('record')
         }
       } catch (err) {
@@ -301,12 +369,37 @@ export function SpeakerRecordPage() {
     () => Object.values(phraseStatuses).filter((s) => s.recorded).length,
     [phraseStatuses],
   )
+  // Temps enregistré sur CE projet (pas le total tous projets). Relu à chaque
+  // prise analysée : la durée n'est connue qu'après le passage du serveur.
+  const { hours: myHours, reload: reloadHours } = useMyHours()
+  const analysedCount = useMemo(
+    () => Object.values(phraseStatuses).filter((s) => s.qcStatus === 'completed').length,
+    [phraseStatuses],
+  )
+  useEffect(() => {
+    if (analysedCount > 0) void reloadHours()
+  }, [analysedCount, reloadHours])
+  const projectHours = sessionData
+    ? myHours.find((h) => h.project_id === sessionData.session.project_id)
+    : undefined
+
   const rejectedPhrases = useMemo(
     () => phrases.filter((p) => phraseStatuses[p.id]?.isValid === false),
     [phrases, phraseStatuses],
   )
   const currentPhrase = phrases[currentIndex] ?? null
+
+  useEffect(() => {
+    if (view === 'record' && sessionId && currentPhrase) writeLastPhrase(sessionId, currentPhrase.id)
+  }, [view, sessionId, currentPhrase])
+
   const currentStatus = currentPhrase ? phraseStatuses[currentPhrase.id] : null
+  // Réécoute d'une phrase déjà envoyée, quand on y revient. Appelé avant les
+  // retours anticipés (règle des hooks).
+  const playback = useRecordingPlayback(
+    currentStatus?.recorded ? currentStatus.recordingId : null,
+    `${currentStatus?.qcStatus ?? ''}:${currentStatus?.isValid ?? ''}`,
+  )
   const isRecording = recorder.state === 'recording'
   const isReviewing = recorder.state === 'reviewing'
   const progressPct = totalPhrases > 0 ? (totalRecorded / totalPhrases) * 100 : 0
@@ -526,13 +619,19 @@ export function SpeakerRecordPage() {
     if (!confirm('Supprimer cet enregistrement ? Tu pourras le refaire ensuite.')) return
     setUploadError('')
     try {
-      const { data, error } = await (supabase.rpc as unknown as (
-        fn: string, args: Record<string, unknown>,
-      ) => Promise<{ data: { success?: boolean; error?: string } | null; error: { message: string } | null }>)(
-        'delete_recording', { p_recording_id: status.recordingId },
-      )
-      if (error) throw new Error(error.message)
-      if (data?.error) throw new Error(data.error)
+      const { data: { session: authSession } } = await supabase.auth.getSession()
+      if (!authSession) throw new Error('Session expirée, reconnecte-toi')
+      const res = await fetch(`${supabaseUrl}/functions/v1/delete-recording`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authSession.access_token}`,
+          apikey: supabaseAnonKey,
+        },
+        body: JSON.stringify({ recording_id: status.recordingId }),
+      })
+      const json = await res.json() as { error?: string | null }
+      if (!res.ok || json.error) throw new Error(json.error ?? 'Erreur lors de la suppression')
       setPhraseStatuses((prev) => ({
         ...prev,
         [currentPhrase.id]: {
@@ -909,12 +1008,21 @@ export function SpeakerRecordPage() {
           <span className="text-[13px] text-[var(--t-fg)] tabular-nums" style={{ ...mono, fontWeight: 510 }}>
             {currentIndex + 1}
           </span>
-          <span className="text-[11px] text-[var(--t-fg-4)] tabular-nums" style={mono}>
+          <span className="text-[11px] text-[var(--t-fg-4)] tabular-nums whitespace-nowrap" style={mono}>
             / {totalPhrases}
           </span>
           <span className="text-[var(--t-fg-5)]">·</span>
-          <span className="text-[11px] text-[#10b981] tabular-nums" style={mono}>
-            {totalRecorded} enregistrées
+          <span className="text-[11px] text-[#10b981] tabular-nums whitespace-nowrap" style={mono}>
+            {/* 360 px : la forme longue ferait passer le compteur sur deux lignes */}
+            {totalRecorded}<span className="hidden sm:inline"> enregistrées</span><span className="sm:hidden"> faites</span>
+          </span>
+          <span className="text-[var(--t-fg-5)]">·</span>
+          <span
+            className="text-[11px] text-[var(--t-fg-3)] tabular-nums whitespace-nowrap"
+            style={mono}
+            title="Temps de parole enregistré sur ce projet"
+          >
+            {formatHours(projectHours?.recorded_seconds ?? 0)}
           </span>
         </div>
 
@@ -1110,6 +1218,41 @@ export function SpeakerRecordPage() {
             </div>
             <p className="mt-2 text-[11px] text-[var(--t-fg-4)] text-center" style={sans}>
               Réécoute-toi avant d'envoyer.
+            </p>
+          </div>
+        )}
+
+        {/* Prise déjà envoyée : toujours réécoutable quand on revient sur la phrase */}
+        {isCurrentRecorded && !isRecording && !isReviewing && !isUploading && (playback.url || playback.loading || playback.error) && (
+          <div className="px-5 pt-4">
+            <div
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg min-h-[48px]"
+              style={{
+                background: 'var(--t-surface-2)',
+                border: '1px solid var(--t-border)',
+              }}
+            >
+              <Headphones className="w-4 h-4 shrink-0 text-[var(--t-fg-3)]" strokeWidth={1.75} />
+              {playback.url ? (
+                <AudioPlayer
+                  key={playback.url}
+                  src={playback.url}
+                  className="flex-1 min-w-0"
+                  knownDuration={playback.duration ?? undefined}
+                />
+              ) : playback.loading ? (
+                <span className="flex items-center gap-2 text-[12px] text-[var(--t-fg-3)]" style={sans}>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Chargement de ta prise…
+                </span>
+              ) : (
+                <span className="text-[12px] text-[var(--t-fg-3)]" style={sans}>
+                  {playback.error}
+                </span>
+              )}
+            </div>
+            <p className="mt-2 text-[11px] text-[var(--t-fg-4)] text-center" style={sans}>
+              Ta prise envoyée pour cette phrase.
             </p>
           </div>
         )}

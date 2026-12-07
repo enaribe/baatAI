@@ -1,7 +1,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { canManage, getProjectRole } from '../_shared/project-access.ts'
 import { buildCorsHeaders, handlePreflight } from '../_shared/cors.ts'
-import { checkRateLimit } from '../_shared/rate-limit.ts'
+import { sendInvitationEmails } from '../_shared/invitation-email.ts'
+import { checkRateLimitDB, consumeEmailBudget } from '../_shared/rate-limit-db.ts'
+import { createOrReopenInvitation } from '../_shared/invitations.ts'
 
 const MAX_BATCH = 50
 
@@ -36,12 +38,12 @@ Deno.serve(async (req) => {
     const { data: { user } } = await userClient.auth.getUser()
     if (!user) return json({ error: 'Non authentifié' }, 401)
 
-    // Rate limit : max 10 batchs (donc max 500 invitations) par heure et par client.
-    if (checkRateLimit(`invite-bulk:${user.id}`, { max: 10, windowSec: 3600 })) {
+    const admin = createClient(supabaseUrl, serviceKey)
+
+    // Rate limit persisté : max 10 lots (donc 500 invitations) par heure et par client.
+    if (await checkRateLimitDB(admin, `invite-bulk:${user.id}`, { max: 10, windowSec: 3600 })) {
       return json({ error: 'Trop d\'invitations en peu de temps. Réessaye dans une heure.' }, 429)
     }
-
-    const admin = createClient(supabaseUrl, serviceKey)
 
     const { data: profile } = await admin
       .from('profiles')
@@ -65,6 +67,9 @@ Deno.serve(async (req) => {
     }
     if (speaker_ids.length > MAX_BATCH) {
       return json({ error: `Maximum ${MAX_BATCH} invitations par batch` }, 400)
+    }
+    if (await consumeEmailBudget(admin, user.id, speaker_ids.length)) {
+      return json({ error: 'Limite d\'emails atteinte (500 par heure). Réessayez plus tard.' }, 429)
     }
 
     // Charger projet
@@ -108,60 +113,45 @@ Deno.serve(async (req) => {
       }
     const validIds = new Set((speakers ?? []).map(s => s.id))
 
-    // Invitations existantes non-expirées
-    const { data: existing } = await admin
-      .from('project_invitations')
-      .select('speaker_id, status')
-      .eq('project_id', project_id)
-      .in('speaker_id', speaker_ids)
-      .neq('status', 'expired') as unknown as {
-        data: { speaker_id: string; status: string }[] | null
-      }
-    const alreadyInvited = new Set((existing ?? []).map(e => e.speaker_id))
-
     const results: InviteResult[] = []
-    const toInsert: Record<string, unknown>[] = []
 
     for (const sid of speaker_ids) {
       if (!validIds.has(sid)) {
         results.push({ speaker_id: sid, ok: false, error: 'Locuteur introuvable' })
         continue
       }
-      if (alreadyInvited.has(sid)) {
-        results.push({ speaker_id: sid, ok: false, error: 'Invitation déjà en cours' })
-        continue
-      }
       if (remainingSlots <= 0) {
         results.push({ speaker_id: sid, ok: false, error: 'Limite de locuteurs atteinte' })
         continue
       }
-      remainingSlots -= 1
-      toInsert.push({
-        project_id,
-        speaker_id: sid,
-        invited_by: user.id,
-        message: message ?? null,
-        status: 'pending',
-        rate_snapshot_fcfa: project.rate_per_hour_fcfa,
-        estimated_duration_minutes: estimatedDurationMinutes,
-      })
-    }
-
-    if (toInsert.length > 0) {
-      const { data: inserted, error: insErr } = await admin
-        .from('project_invitations')
-        .insert(toInsert)
-        .select('id, speaker_id')
-
-      if (insErr) {
-        console.error('bulk insert error:', insErr)
-        return json({ error: insErr.message }, 500)
-      }
-
-      for (const row of (inserted as { id: string; speaker_id: string }[] | null) ?? []) {
-        results.push({ speaker_id: row.speaker_id, ok: true, invitation_id: row.id })
+      try {
+        const res = await createOrReopenInvitation(admin, {
+          project_id,
+          speaker_id: sid,
+          invited_by: user.id,
+          message: message ?? null,
+          rate_snapshot_fcfa: project.rate_per_hour_fcfa,
+          estimated_duration_minutes: estimatedDurationMinutes,
+        })
+        if (res.outcome === 'active') {
+          results.push({
+            speaker_id: sid, ok: false,
+            error: res.status === 'accepted' ? 'Participe déjà au projet' : 'Invitation déjà en cours',
+          })
+          continue
+        }
+        remainingSlots -= 1
+        results.push({ speaker_id: sid, ok: true, invitation_id: res.id })
+      } catch (err) {
+        console.error('bulk invitation error:', err)
+        results.push({ speaker_id: sid, ok: false, error: "Erreur lors de l'invitation" })
       }
     }
+
+    await sendInvitationEmails(
+      admin,
+      results.flatMap(r => (r.ok && r.invitation_id ? [r.invitation_id] : [])),
+    )
 
     const okCount = results.filter(r => r.ok).length
     return json({

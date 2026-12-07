@@ -74,7 +74,7 @@ src/
     └── animations.css
 
 supabase/
-├── migrations/        # 61 migrations SQL numérotées, append-only
+├── migrations/        # 72 migrations SQL numérotées, append-only
 └── functions/
     ├── _shared/       # Helpers partagés — TOUJOURS regarder ici avant d'écrire du neuf
     │   ├── admin-check.ts   # requireAdmin(req) — validation JWT + rôle
@@ -82,9 +82,9 @@ supabase/
     │   ├── email.ts         # Envoi d'emails transactionnels
     │   ├── gemini.ts        # callGeminiJSON, callWithRetry, runWithConcurrency
     │   ├── quotas.ts        # Copie Deno de lib/quotas.ts
-    │   ├── rate-limit-db.ts # Rate limiting persisté en base
-    │   └── rate-limit.ts    # Rate limiting en mémoire
-    └── [24 fonctions]/
+    │   ├── invitations.ts   # createOrReopenInvitation : crée ou rouvre une invitation
+    │   └── rate-limit-db.ts # Rate limiting persisté en base (seul limiteur : l'ancien en mémoire repartait de zéro à chaque instance)
+    └── [23 fonctions]/
 ```
 
 ## Conventions code
@@ -107,17 +107,17 @@ supabase/
 
 **projects** : id, owner_id, name, description, target_language (ISO 639-3), language_label, usage_type (asr/tts/both), status (draft/active/processing/completed/archived), settings (JSONB).
 
-**phrases** : id, project_id, subtopic_id (nullable, lien vers le sous-thème d'origine), position, content, normalized_content. UNIQUE(project_id, position).
+**phrases** : id, project_id, subtopic_id (nullable, lien vers le sous-thème d'origine), position, content, normalized_content (calculé par trigger si absent : `lower(btrim(content))`, 072). UNIQUE(project_id, position). Une nouvelle position se lit en base (`MAX(position)`), jamais dans la liste chargée côté client, plafonnée à 1 000 lignes.
 
 **recording_sessions** : id, project_id, speaker_id (nullable), token (UNIQUE, 32 bytes hex), speaker_name, speaker_metadata (JSONB), status, total_recorded, expires_at (+30j).
 
-**recordings** : id, session_id, project_id, phrase_id, raw_storage_path, processed_storage_path, duration_seconds, file_size_bytes, processing_status (pending/processing/completed/failed), is_valid, snr_db, clipping_pct, silence_ratio, mos_* (016, colonnes DNSMOS jamais remplies : le serveur ne calcule pas de DNSMOS), métriques d'énergie (015), rejection_reasons (TEXT[]), qc_profile_used.
+**recordings** : id, session_id, project_id, phrase_id, raw_storage_path, processed_storage_path, duration_seconds, file_size_bytes, processing_status (pending/processing/completed/failed), is_valid, snr_db, clipping_pct, silence_ratio, mos_signal / mos_noise / mos_overall (016, DNSMOS P.835 calculé par le serveur, 1-5), métriques d'énergie (015), rejection_reasons (TEXT[]), qc_profile_used.
 
 **phrase_claims** : réservation d'une phrase par un locuteur pour éviter que deux locuteurs enregistrent la même (file d'attente dynamique, migration 057).
 
-> **Trois avis coexistent sur un enregistrement, à ne pas confondre.** `is_valid` est écrit par le QC automatique (serveur Python) *et* écrasé par le consensus des pairs (trigger `apply_peer_consensus`, migration 019). `client_review` / `client_feedback` (migration 059) portent l'avis du **client owner du projet**, dans des colonnes séparées précisément pour qu'un vote de pairs tardif n'efface pas sa décision. Ne jamais réutiliser `is_valid` pour un nouvel acteur.
+> **Une seule règle de validité (migration 067).** `is_valid` est la colonne que lisent l'export, les heures validées et le paiement. Si le client (propriétaire, gestionnaire ou admin) a donné son avis via `review_recording`, **c'est lui qui décide** : approuvé → `is_valid = true`, refusé → `false` ; `client_review` / `client_feedback` gardent la trace de qui a décidé et pourquoi. Sinon `is_valid` vient du QC automatique (NULL quand `QC_ENFORCE=false`). Une prise jugée par le client n'est plus réécrite ni par le consensus des pairs (`apply_peer_consensus`) ni par une nouvelle analyse du serveur Python. Le paiement (`credit_speaker_on_validation`) ne crédite qu'une fois par enregistrement ; une prise payée puis refusée n'est **pas** débitée automatiquement.
 
-**exports** : id, project_id, format (ljspeech/huggingface/csv_wav), storage_path, total_segments, total_duration_seconds, file_size_bytes, filters_applied (JSONB), status (pending/generating/ready/failed).
+**exports** : id, project_id, format (ljspeech/huggingface/csv_wav), storage_path (première partie), parts (069 : `[{index, path, size_bytes}]`, parties ZIP d'~1 Gio — audios répartis, métadonnées dans la dernière ; décompressées dans un même dossier elles redonnent le format standard), total_segments, total_duration_seconds, file_size_bytes, filters_applied (JSONB), status (pending/generating/ready/failed).
 
 ### Génération de phrases par IA
 **subtopics** : id, project_id, position, title, description, target_count (1–1000), source (ai/manual/imported), status (pending/generating/generated/validated/failed), generated_count, failed_reason, generated_at, validated_at.
@@ -138,11 +138,11 @@ supabase/
 
 **withdrawals** : id, speaker_id, amount_fcfa (>0), method, destination, status (pending/…), processed_by, processed_at, rejection_reason, transaction_reference.
 
-> Le solde est protégé par une contrainte SQL (`withdrawal_balance_check`, migration 036). **Ne jamais calculer ou modifier un solde côté client.** Tout passe par l'Edge Function `request-withdrawal` et les fonctions SQL.
+> Le solde est protégé par une contrainte SQL (`withdrawal_balance_check`, migration 036). **Ne jamais calculer ou modifier un solde côté client.** Depuis la migration 070, `withdrawals` et `wallet_transactions` sont en lecture seule pour les utilisateurs : une demande passe par `request-withdrawal` → RPC `request_withdrawal` (service_role seulement, retrait + débit dans une transaction) ; l'admin approuve, paie ou rejette par la RPC `admin_process_withdrawal` (rejet = motif obligatoire + remboursement).
 
 ### Accès beta & administration
 **access_requests** : demandes d'accès (email, full_name, intended_role, status, admin_notes).
-**allowed_emails** : whitelist d'emails autorisés à s'inscrire, avec rôle pré-assigné.
+**allowed_emails** : whitelist d'emails autorisés à s'inscrire, avec rôle pré-assigné. Une demande acceptée y reçoit un `invitation_token` : le lien de l'email (`/register?invite=…`) pré-remplit l'inscription via la RPC publique `get_access_invitation` (062), utilisable une seule fois.
 **notifications** : id, user_id, type, payload (JSONB), read_at.
 **email_logs** : traçabilité des emails transactionnels envoyés.
 **feedbacks** : retours utilisateurs remontés depuis l'app (bouton feedback).
@@ -150,9 +150,22 @@ supabase/
 
 ### Projets gérés à plusieurs (060, 061)
 **project_members** : project_id, user_id, role (`manager`), label (nom de l'association). Écriture uniquement via `add_project_manager` / `remove_project_manager` (propriétaire ou admin).
+**project_pending_managers** (065) : gestionnaires invités par email sans compte ; l'email est autorisé comme client, et le trigger sur `profiles` les convertit en `project_members` à l'inscription. Le propriétaire se porte garant : pas de demande d'accès.
 **project_pending_speakers** : emails ajoutés par un gestionnaire avant que le locuteur ait un compte ; convertis en invitations par trigger à la création du `speaker_profiles`.
 **project_consents** : accord d'un locuteur au texte `projects.consent_text` quand `projects.consent_required` ; `submit-recording` refuse sans lui (`consent_required`).
 Heures : RPC `project_hours_stats(project_id)` (projet) et `my_project_hours()` (locuteur) — même règle « validé » que l'export.
+
+## Sécurité de la base — règles de la migration 070
+
+- **Droit EXECUTE fermé par défaut.** Postgres donne EXECUTE à tout le monde sur une nouvelle fonction ; 070 l'a retiré partout puis ré-accordé sur liste explicite (section 7) : prédicats des policies et `get_access_invitation` / `is_email_whitelisted` pour `anon`, RPC de l'app pour `authenticated`. Les privilèges par défaut n'accordent plus rien à `anon`, mais **`authenticated` reçoit toujours EXECUTE sur une nouvelle fonction** : une fonction interne (secret, maintenance, argent) doit avoir son `REVOKE EXECUTE ... FROM authenticated` dans la même migration, et une RPC destinée à l'app son `GRANT ... TO authenticated`.
+- **Toute fonction `SECURITY DEFINER` déclare `SET search_path = public, pg_temp`** et contrôle elle-même l'appelant (`can_manage_project`, `is_admin`, `auth.uid()`).
+- **Colonnes sensibles protégées par trigger** : `profiles.role/status/…` (`protect_profile_columns`) et `speaker_profiles` solde, totaux, certification, fiabilité (`protect_speaker_profile_columns`) ne bougent que pour `service_role`, `postgres` ou un admin. Un `UPDATE` du locuteur sur ces colonnes réussit mais est ignoré.
+- **Invitations** : lecture seule pour tous ; le locuteur répond par la RPC `respond_to_invitation`, le client passe par les Edge Functions. `accept-project` exige un projet public ou une invitation valide.
+- **Storage** : `audio-raw` écrit par le locuteur dans sa session seulement, lu par lui et l'équipe du projet ; `audio-processed` lu par l'équipe et le locuteur de la prise ; `exports` lu par le propriétaire et l'admin ; `speaker-samples` écrit dans son propre dossier. Rien n'est lisible sans session.
+- **`speaker_profiles` : droits par colonne (071).** `phone`, `date_of_birth`, `wallet_balance_fcfa`, `total_earned_fcfa`, `total_withdrawn_fcfa` ne sont lisibles par personne via PostgREST. Le locuteur lit sa fiche complète par la RPC `my_speaker_profile()` ; il l'écrit par `saveSpeakerProfile` (`src/lib/speaker-profile-save.ts` : INSERT puis UPDATE — **pas d'upsert**, `ON CONFLICT DO UPDATE` exige le droit SELECT sur ces colonnes). Un `select('*')` sur `speaker_profiles` échoue : lister les colonnes. Ajouter une colonne = décider si elle va dans le `GRANT SELECT (...)`.
+- **Projets** : suppression par la RPC `delete_project` (propriétaire ou admin), refusée s'il y a des enregistrements (`has_recordings`) ; on archive alors (`status = 'archived'` : invisible des locuteurs, plus de prise acceptée, données et exports conservés).
+- **Suspension / révocation** bannissent le compte dans Supabase Auth (`ban_duration`), levé par `reactivate-account`.
+- Une segfault de Postgres local survient quand on appelle **en SQL brut** (`SET ROLE anon`) une fonction sans droit EXECUTE : bug de l'image locale, pas de la migration. Tester ces refus via l'API REST (`/rest/v1/rpc/...`), qui renvoie bien `42501`.
 
 ## Écrire dans `recordings` — aucune policy d'écriture
 
@@ -165,20 +178,20 @@ En ajoutant une fonction de ce type, **vérifier l'appartenance explicitement** 
 Corollaire : un redo (`submit-recording`) fait un `upsert` sur `(project_id, phrase_id)` qui **doit réinitialiser tous les champs d'avis** — `is_valid`, mais aussi `client_review` / `client_feedback`. Sinon une phrase refaite reste marquée refusée.
 
 ## Storage Buckets
-- `audio-raw` (**privé**) : WebM uploadés par les locuteurs (cycle de vie / purge : migration 038)
-- `audio-processed` (**privé**) : WAV traités par le serveur Python
+- `audio-raw` (**privé**) : WebM Opus 48 kHz uploadés par les locuteurs. **Conservés indéfiniment** (068 retire la purge de 038, qui n'avait jamais fonctionné) : c'est la seule source pleine bande pour régénérer un WAV
+- `audio-processed` (**privé**) : WAV traités par le serveur Python — 16 kHz pour un projet `asr`, 48 kHz pour `tts` / `both` (le QC travaille toujours sur une copie 16 kHz)
 - `exports` (**privé**) : ZIP des datasets exportés
 - `speaker-samples` (**public en lecture**) : échantillons vocaux de présentation des locuteurs. Écriture restreinte par policy au locuteur propriétaire. Ne jamais y déposer autre chose qu'un échantillon de présentation assumé public.
 
 Les trois buckets privés ne sont accessibles que par URL signée.
 
-## Edge Functions (24)
+## Edge Functions (23)
 
 Toutes suivent le même contrat : réponse JSON `{ data }` ou `{ error }`, CORS via `_shared/cors.ts`, erreurs loguées avec `console.error`, messages d'erreur en français.
 
-**Enregistrement** : `get-session`, `submit-recording`, `get-recording-status`, `submit-validation`
+**Enregistrement** : `submit-recording` (locuteur connecté obligatoire, `storage_path` imposé à `{project_id}/{session_id}/{phrase_id}.webm`, refus si projet archivé ou terminé ; un redo remet à zéro toutes les mesures QC et relance l'analyse via `_trigger_process_segment`, le webhook ne partant que sur INSERT), `delete-recording` (le locuteur supprime une prise non évaluée, ligne puis fichiers via l'API Storage)
 **Phrases & IA** : `upload-phrases`, `generate-subtopics-plan`, `generate-subtopic-phrases`, `import-document-translate`
-**Recrutement** : `invite-speaker`, `invite-speaker-bulk`, `add-project-speakers` (par email, en lot), `cancel-invitation`, `remind-invitation`, `accept-project`
+**Recrutement** : `invite-speaker`, `invite-speaker-bulk`, `add-project-speakers` (par email, en lot), `add-project-manager` (gestionnaire, avec ou sans compte), `cancel-invitation`, `remind-invitation`, `accept-project`. Invitation et rappel envoient un email au locuteur (`_shared/invitation-email.ts`) en plus de la notification in-app ; une personne sans compte ajoutée par email reçoit un lien d'inscription pré-rempli (jeton 062). UNIQUE(project_id, speaker_id) : toute création d'invitation passe par `_shared/invitations.ts`, qui **rouvre** une invitation refusée, expirée ou annulée (notification par le trigger `invitation_notify_reopened`, 071) au lieu d'échouer.
 **Argent** : `request-withdrawal`
 **Revue client** : la RPC SQL `review_recording` (pas une Edge Function)
 **Compte** : `delete-account`, `request-access`
@@ -190,22 +203,25 @@ Toutes suivent le même contrat : réponse JSON `{ data }` ou `{ error }`, CORS 
 2. **Pour une fonction admin : utiliser `requireAdmin(req)` de `_shared/admin-check.ts`.** Ce helper valide le JWT *puis* relit `profiles.role` en base. Ne **jamais** faire confiance à `user_metadata.role` du JWT — il est modifiable côté client.
 3. **`service_role` uniquement côté serveur**, jamais exposé au client.
 4. **Quand une fonction utilise `service_role`, elle doit vérifier explicitement l'appartenance de la ressource.** Exemple de référence : `get-recording-status` valide que le `recording_id` demandé appartient bien à la session du token fourni. Sans ce contrôle → IDOR.
-5. **Rate-limiter toute fonction coûteuse ou abusable** (IA, envoi d'emails, argent) via `_shared/rate-limit-db.ts`. Déjà appliqué sur : `generate-subtopics-plan`, `generate-subtopic-phrases`, `import-document-translate`, `request-access`, `request-withdrawal`, `invite-speaker-bulk`, `submit-validation`.
+5. **Rate-limiter toute fonction coûteuse ou abusable** (IA, envoi d'emails, argent) via `_shared/rate-limit-db.ts`. Déjà appliqué sur : `generate-subtopics-plan`, `generate-subtopic-phrases`, `import-document-translate`, `request-access`, `request-withdrawal`, `invite-speaker`, `invite-speaker-bulk`, `add-project-speakers`, `add-project-manager`. **Emails sortants** : en plus, chaque fonction qui envoie des emails (`invite-speaker`, `invite-speaker-bulk`, `add-project-speakers`, `add-project-manager`, `remind-invitation`) consomme le budget commun de 500 emails par heure et par client via `consumeEmailBudget` (RPC `consume_rate_budget`, 072, une unité par destinataire). Une nouvelle fonction qui envoie des emails doit l'appeler.
 6. Les fonctions publiques (token anonyme) ont `verify_jwt = false` dans `supabase/config.toml` et **doivent valider le token elles-mêmes**.
 
 ## Database Webhooks
 - INSERT sur `recordings` → POST au serveur Python `/api/process-segment`
 - INSERT sur `exports` → POST au serveur Python `/api/generate-export`
 
-Les webhooks passent par `pg_net` et sont **signés en HMAC** (migration 037). Le secret vit dans une fonction SQL `_webhook_hmac_secret()`. La communication avec le serveur Python ne part **jamais** du frontend.
+Les webhooks passent par `pg_net` et sont **signés en HMAC** (migration 037). Le secret vit dans une fonction SQL `_webhook_hmac_secret()`. L'URL du serveur est lue dans le Vault (secret `qc_server_url`, fonction `_qc_server_url()`, migration 063), avec repli sur l'URL Railway historique : changer de domaine se fait sans migration.
+
+**En local** : `supabase/seed.sql` pointe `qc_server_url` vers `http://host.docker.internal:8000` ; lancer `baat-ia-server/scripts/run-local.sh` (lit `.env.local`, refuse une `SUPABASE_URL` non locale). Les emails partent dans Mailpit (`http://127.0.0.1:54324`) via `EMAIL_DEV_MAILPIT_URL` dans `supabase/functions/.env`. La communication avec le serveur Python ne part **jamais** du frontend.
 
 ## Contrat avec le serveur Python
 Dépôt séparé `baat-ia-server` (son `CLAUDE.md` détaille le contrat), hébergé sur Railway. Il reçoit les webhooks et UPDATE directement `recordings` : processed_storage_path, processing_status, is_valid, snr_db, clipping_pct, silence_ratio, speech_energy, dc_offset, rejection_reasons, qc_profile_used, duration_seconds, processed_at. Le frontend écoute ces changements via Supabase Realtime (`use-realtime-recordings`).
 
 - `rejection_reasons` ne contient que des codes (`low_snr`, `processing_error`…) traduits par `src/lib/qc-translations.ts`. **Un code ajouté côté serveur s'ajoute aussi dans ce fichier.**
-- `QC_ENFORCE=false` (variable Railway) : le serveur mesure sans rejeter, `is_valid` reste NULL. Seul le consensus des pairs passe alors `is_valid` à vrai — et déclenche le paiement du locuteur.
-- Export : `is_valid = true` et `client_review` différent de `rejected`, paginé (Supabase plafonne à 1000 lignes). Remplit `total_segments`, `total_duration_seconds`, `file_size_bytes`. Métadonnées locuteur lues dans `speaker_profiles`.
-- `snr_db` est une estimation heuristique, pas un SNR mesuré.
+- `QC_ENFORCE=false` (variable Railway) : le serveur mesure sans rejeter, `is_valid` reste NULL. C'est alors l'avis du client (`review_recording`) qui passe `is_valid` à vrai — et déclenche le paiement du locuteur.
+- Export : `is_valid = true` et `client_review` différent de `rejected`, paginé (Supabase plafonne à 1000 lignes). Découpé en parties de `EXPORT_PART_MAX_BYTES` (1 Gio par défaut), chacune envoyée puis supprimée du disque dès qu'elle est pleine ; la limite globale de fichier de Supabase Storage doit être supérieure. Le front télécharge par **URL signée** (jamais de Blob en mémoire : l'onglet plante au-delà de quelques Go). Remplit `total_segments`, `total_duration_seconds`, `file_size_bytes`. Métadonnées locuteur lues dans `speaker_profiles`. Chaque export contient, en plus des audios et du fichier de métadonnées du format : `speakers.csv` (un locuteur par ligne), `README.md` (fiche du dataset, en-tête YAML Hugging Face, texte de consentement du projet). Colonnes : identifiants `recording_id` / `phrase_id`, notes DNSMOS `mos_*` — **pas de `snr_db`** (heuristique, trompeuse pour un utilisateur du dataset). Lignes triées par locuteur puis par position de la phrase.
+- `snr_db` est une estimation heuristique, pas un SNR mesuré : `mos_noise` (DNSMOS) juge mieux le bruit de fond.
+- QC : signal (SNR, saturation, silence VAD, durée), DNSMOS P.835 (`low_quality`) débit de lecture texte ↔ parole (`speech_rate_mismatch`) et, si `ALIGNMENT_ENABLED` (local seulement pour l'instant), alignement texte ↔ audio MMS_FA (`alignment_gap`, migration 066, `text_mismatch`). Seuils DNSMOS provisoires, à recaler sur les données BAAT avant `QC_ENFORCE=true`.
 
 Fiabilité : retry automatique des enregistrements bloqués (`auto_retry_stuck_recordings`, migration 040) et surveillance (`health_check_critical`, `health_daily_digest`, migration 039).
 
@@ -226,13 +242,13 @@ Règles à appliquer dans toute fonction `RETURNS TABLE` :
 Les limites de génération IA sont écrites **à trois endroits** qui doivent rester synchronisés :
 1. `src/lib/quotas.ts` (front)
 2. `supabase/functions/_shared/quotas.ts` (Deno ne peut pas importer le fichier front)
-3. Les migrations SQL qui les hardcodent : **045, 049, 050, 056**
+3. Les migrations SQL qui les hardcodent : **045, 049, 050, 056, 072** (072 : `validate_subtopic` redéfinie et trigger `enforce_project_phrase_quota`, qui applique le quota à **toute** insertion dans `phrases`)
 
 Valeurs actuelles : `PROJECT_PHRASE_QUOTA = 20000`, sous-thème entre 50 et 500 phrases.
 
 **Si tu modifies un quota, modifie les trois.** Une désynchronisation produit des erreurs silencieuses côté base.
 
-`tests/quotas-sync.test.ts` vérifie automatiquement la cohérence entre les deux fichiers TS et la migration 056 : lancer `npm test` après tout changement de quota suffit à détecter un oubli. Les migrations 045/049/050 hardcodent aussi des bornes et ne sont pas couvertes — les relire à la main.
+`tests/quotas-sync.test.ts` vérifie automatiquement la cohérence entre les deux fichiers TS et les migrations 056 et 072 : lancer `npm test` après tout changement de quota suffit à détecter un oubli. Les migrations 045/049/050 hardcodent aussi des bornes et ne sont pas couvertes — les relire à la main.
 
 ## Types — deux fichiers, deux usages
 
@@ -243,7 +259,7 @@ Le client dans `src/lib/supabase.ts` est **volontairement non typé par `Databas
 
 ## Routes
 
-**Public** : `/` (landing), `/login`, `/register`, `/speaker/register`, `/request-access`, `/record/:token` (token anonyme, rétro-compat, fullscreen)
+**Public** : `/` (landing), `/login`, `/register`, `/speaker/register`, `/request-access`. (La page anonyme `/record/:token` est retirée depuis 070 : tout enregistrement passe par un compte locuteur.)
 
 **Client** (`client` + `admin`) : `/dashboard`, `/project/new`, `/project/:id`, `/project/:id/subtopic/:subId`, `/speakers`, `/speakers/:id`, `/account`
 
@@ -280,7 +296,8 @@ Quand tu écris un test, vérifie qu'il **peut échouer** : casse temporairement
 À garder en tête, sans obligation de traiter dans une tâche non liée :
 - **Aucune CI.** `npm test` doit être lancé à la main avant un déploiement.
 - **Le seuil minimum de retrait (5 000 FCFA) est hardcodé** dans `use-wallet.ts`, `speaker-wallet-page.tsx` et `request-withdrawal/index.ts`, sans constante partagée. `tests/withdrawal-rules.test.ts` détecte une divergence, mais extraire une constante serait plus propre.
-- **Fichiers trop gros** : `new-project-page.tsx` (~1400 l.), `landing-page.tsx` (~1190 l.), `speaker-record-page.tsx` (~1080 l.), `record-page.tsx` (~814 l.), `subtopics-panel.tsx` (~863 l.). À découper en sous-composants dès qu'on y retouche substantiellement.
+- **Fichiers trop gros** : `new-project-page.tsx` (~1400 l.), `landing-page.tsx` (~1190 l.), `speaker-record-page.tsx` (~1080 l.), `subtopics-panel.tsx` (~863 l.). À découper en sous-composants dès qu'on y retouche substantiellement.
+- **Validation par les pairs suspendue** : la file de `use-peer-validation` est cassée (sous-requête passée à un filtre `in`, rejetée par PostgREST ; et la RLS ne montre au locuteur que ses propres prises), sans contrôle de langue, et l'ancienne `submit-validation` payait 10 FCFA par vote sur n'importe quel `recording_id`. Retirés en 070 : la fonction `submit-validation`, `speaker-validate-page.tsx` et `use-peer-validation.ts` ; `/speaker/validate` redirige vers l'accueil. À refaire côté serveur (RPC de file filtrée par langue et projet, récompense alignée sur le consensus) avant de le réactiver.
 - Les migrations 006→013 sont onze correctifs successifs d'URL de webhook — bruit historique, ne pas s'en inspirer.
 - `daande-video/` est un projet Remotion imbriqué dans le repo, indépendant du produit.
 
@@ -328,7 +345,7 @@ Quand tu écris un test, vérifie qu'il **peut échouer** : casse temporairement
 
 **PublicLayout** (login, register) : contenu centré, card `tint-02` avec border `0.08` radius `12px`, max 420px.
 
-**Pages d'enregistrement** (`/record/:token`, `/speaker/record/:sessionId`) : fullscreen, flex column, `100dvh`, aucun layout. Zone haute (20%) compteur de progression en mono, zone centrale (50%) LA PHRASE en Inter 510 `#f7f8f8`, zone basse (30%) bouton micro + waveform. Fond `#08090a`.
+**Page d'enregistrement** (`/speaker/record/:sessionId`) : fullscreen, flex column, `100dvh`, aucun layout. Zone haute (20%) compteur de progression en mono, zone centrale (50%) LA PHRASE en Inter 510 `#f7f8f8`, zone basse (30%) bouton micro + waveform. Fond `#08090a`.
 
 **Modals** : toujours `items-end sm:items-center` + `rounded-t-2xl sm:rounded-2xl` + `max-h-[92dvh]` — sinon la largeur casse sur mobile.
 
@@ -338,6 +355,7 @@ Quand tu écris un test, vérifie qu'il **peut échouer** : casse temporairement
 - Breakpoints : sm 640px, md 768px, lg 1024px, xl 1280px
 - Les pages d'enregistrement sont conçues pour un Samsung Galaxy A14 (360x800, Chrome Android, 3G)
 - Bouton d'enregistrement : 80px minimum, zone tactile 96px
+- Capture micro **sans traitement du navigateur** (`echoCancellation`, `noiseSuppression`, `autoGainControl` à `false`, `use-recorder.ts`) : ces filtres laissent des artefacts qu'un modèle TTS reproduit. Ne pas les réactiver
 - Phrase à lire : 24px minimum sur mobile
 - Aucun scroll horizontal nulle part
 

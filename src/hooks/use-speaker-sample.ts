@@ -95,8 +95,11 @@ export function useSpeakerSample(): UseSpeakerSampleResult {
   const remove = useCallback(async (speakerId: string, currentPath: string | null): Promise<boolean> => {
     setError(null)
     try {
+      // Bucket public : si le fichier n'est pas supprimé, l'échantillon reste
+      // écoutable par tous. On s'arrête plutôt que d'annoncer une suppression.
       if (currentPath) {
-        await supabase.storage.from('speaker-samples').remove([currentPath])
+        const { error: rmErr } = await supabase.storage.from('speaker-samples').remove([currentPath])
+        if (rmErr) throw new Error(`Suppression du fichier impossible : ${rmErr.message}`)
       }
 
       const { error: updateErr } = await (supabase

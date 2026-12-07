@@ -6,6 +6,9 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { parseTextToPhrases } from '../lib/text-parser'
+import {
+  MAX_PHRASE_DOCUMENTS, describeDocumentResult, mergeDocumentSelection, uploadPhraseDocument,
+} from '../lib/upload-phrase-documents'
 import type { Phrase, Recording } from '../types/database'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -16,16 +19,18 @@ interface PhraseListProps {
   recordings: Recording[]
   projectId: string
   onPhrasesAdded: () => void
+  /** Total réel (project_coverage) : `phrases` est plafonné à 1 000 lignes. */
+  totalCount?: number
 }
 
-const ACCEPTED_EXTENSIONS = ['.txt', '.pdf', '.docx']
-
-export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: PhraseListProps) {
+export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded, totalCount }: PhraseListProps) {
+  const total = Math.max(totalCount ?? 0, phrases.length)
+  const truncated = total > phrases.length
   const [expanded, setExpanded] = useState(false)
   const [showAddPanel, setShowAddPanel] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [manualText, setManualText] = useState('')
   const [dragOver, setDragOver] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -35,39 +40,38 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: P
   const recordedPhraseIds = new Set(recordings.map((r) => r.phrase_id))
   const visiblePhrases = expanded ? phrases : phrases.slice(0, 15)
 
-  const isValidFile = (file: File): boolean => {
-    const ext = '.' + file.name.split('.').pop()?.toLowerCase()
-    return ACCEPTED_EXTENSIONS.includes(ext)
-  }
-
-  const handleFileSelect = useCallback((file: File) => {
-    if (!isValidFile(file)) {
-      setAddError('Format non supporté. Utilisez .txt, .pdf ou .docx.')
-      return
-    }
-    setAddError(''); setAddSuccess('')
-    setSelectedFile(file); setManualText('')
+  const handleFilesSelect = useCallback((incoming: File[]) => {
+    if (incoming.length === 0) return
+    setAddSuccess('')
+    setSelectedFiles((current) => {
+      const { files, warning } = mergeDocumentSelection(current, incoming)
+      setAddError(warning)
+      return files
+    })
+    setManualText('')
+    // Permet de re-choisir le même fichier après l'avoir retiré.
+    if (fileInputRef.current) fileInputRef.current.value = ''
   }, [])
 
   const handleFileInputChange = useCallback(
-    (e: ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0]
-      if (file) handleFileSelect(file)
-    },
-    [handleFileSelect],
+    (e: ChangeEvent<HTMLInputElement>) => handleFilesSelect(Array.from(e.target.files ?? [])),
+    [handleFilesSelect],
   )
 
   const handleDrop = useCallback(
     (e: DragEvent<HTMLDivElement>) => {
       e.preventDefault(); setDragOver(false)
-      const file = e.dataTransfer.files?.[0]
-      if (file) handleFileSelect(file)
+      handleFilesSelect(Array.from(e.dataTransfer.files ?? []))
     },
-    [handleFileSelect],
+    [handleFilesSelect],
   )
 
+  const removeFile = useCallback((index: number) => {
+    setSelectedFiles((files) => files.filter((_, i) => i !== index))
+  }, [])
+
   const resetPanel = useCallback(() => {
-    setSelectedFile(null); setManualText(''); setAddError(''); setAddSuccess('')
+    setSelectedFiles([]); setManualText(''); setAddError(''); setAddSuccess('')
     if (fileInputRef.current) fileInputRef.current.value = ''
   }, [])
 
@@ -78,32 +82,24 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: P
   const handleAddPhrases = useCallback(async () => {
     setAdding(true); setAddError(''); setAddSuccess('')
     try {
-      const nextPosition = phrases.length > 0
-        ? Math.max(...phrases.map((p) => p.position)) + 1
-        : 1
-
-      if (selectedFile) {
-        const { data: { session } } = await supabase.auth.getSession()
-        if (!session) throw new Error('Session expirée, reconnectez-vous.')
-
-        const formData = new FormData()
-        formData.append('file', selectedFile)
-        formData.append('project_id', projectId)
-        formData.append('start_position', String(nextPosition))
-
-        const fnUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/upload-phrases`
-        const fnRes = await fetch(fnUrl, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${session.access_token}`,
-            apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
-          },
-          body: formData,
-        })
-        const fnJson = await fnRes.json()
-        if (!fnRes.ok) throw new Error(fnJson.error ?? 'Erreur du serveur')
-        const count: number = fnJson.data?.total_phrases ?? 0
-        setAddSuccess(`${count} phrase${count > 1 ? 's' : ''} ajoutée${count > 1 ? 's' : ''}.`)
+      if (selectedFiles.length > 0) {
+        // Un document après l'autre : le serveur calcule les positions à la
+        // suite des phrases existantes, deux envois parallèles se marcheraient dessus.
+        const done: string[] = []
+        for (let i = 0; i < selectedFiles.length; i++) {
+          const file = selectedFiles[i]!
+          try {
+            const result = await uploadPhraseDocument(file, projectId)
+            done.push(`${file.name} : ${describeDocumentResult(result)}`)
+          } catch (err) {
+            // Les documents déjà envoyés sont bien ajoutés : on les signale,
+            // et on garde dans la sélection ceux qui restent à envoyer.
+            setSelectedFiles(selectedFiles.slice(i))
+            if (done.length > 0) { setAddSuccess(done.join('\n')); onPhrasesAdded() }
+            throw new Error(`${file.name} : ${err instanceof Error ? err.message : "échec de l'envoi"}`)
+          }
+        }
+        setAddSuccess(done.join('\n'))
       } else if (manualText.trim()) {
         const parsed = parseTextToPhrases(manualText)
         if (parsed.length === 0) throw new Error('Aucune phrase détectée.')
@@ -116,6 +112,19 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: P
         if (newPhrases.length === 0) {
           throw new Error('Toutes les phrases saisies existent déjà.')
         }
+
+        // Position max lue en base : la liste chargée côté client est plafonnée
+        // à 1 000 lignes par Supabase, au-delà le max local collisionnait avec
+        // UNIQUE(project_id, position).
+        const { data: lastRow, error: lastErr } = await (supabase
+          .from('phrases')
+          .select('position')
+          .eq('project_id', projectId)
+          .order('position', { ascending: false })
+          .limit(1)
+          .maybeSingle() as unknown as Promise<{ data: { position: number } | null; error: { message: string } | null }>)
+        if (lastErr) throw new Error(lastErr.message)
+        const nextPosition = (lastRow?.position ?? 0) + 1
 
         const batchSize = 500
         for (let i = 0; i < newPhrases.length; i += batchSize) {
@@ -138,14 +147,15 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: P
         throw new Error('Choisissez un fichier ou saisissez des phrases.')
       }
 
-      resetPanel()
+      setSelectedFiles([]); setManualText('')
+      if (fileInputRef.current) fileInputRef.current.value = ''
       onPhrasesAdded()
     } catch (err) {
       setAddError(err instanceof Error ? err.message : 'Erreur lors de l\'ajout')
     } finally {
       setAdding(false)
     }
-  }, [selectedFile, manualText, phrases, projectId, resetPanel, onPhrasesAdded])
+  }, [selectedFiles, manualText, phrases, projectId, onPhrasesAdded])
 
   return (
     <div>
@@ -156,7 +166,7 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: P
           Phrases
         </span>
         <span className="text-[11px] text-[#62666d]" style={mono}>
-          {phrases.length}
+          {total}
         </span>
         {phrases.length > 0 && (
           <>
@@ -203,52 +213,74 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: P
             </button>
           </div>
 
-          {/* Zone fichier */}
-          {!selectedFile ? (
+          {/* Zone fichiers : plusieurs documents possibles, envoyés l'un après l'autre */}
+          {selectedFiles.length > 0 && (
+            <ul className="flex flex-col gap-1.5 mb-2 list-none p-0 m-0">
+              {selectedFiles.map((file, i) => (
+                <li
+                  key={`${file.name}:${file.size}`}
+                  className="flex items-center gap-2 rounded-md px-3 py-2"
+                  style={{
+                    background: 'var(--t-accent-muted-bg)',
+                    border: '1px solid var(--t-accent-muted-border)',
+                  }}
+                >
+                  <File className="w-4 h-4 text-[var(--t-accent-text)] shrink-0" strokeWidth={1.75} />
+                  <span className="text-[12px] text-[var(--t-fg)] flex-1 truncate" style={sans}>
+                    {file.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeFile(i)}
+                    disabled={adding}
+                    aria-label={`Retirer ${file.name}`}
+                    className="text-[var(--t-fg-3)] hover:text-[#fca5a5] transition-colors disabled:opacity-40"
+                  >
+                    <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {selectedFiles.length < MAX_PHRASE_DOCUMENTS && (
             <div
+              role="button"
+              tabIndex={0}
               onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
               onDrop={handleDrop}
               onDragOver={(e: DragEvent<HTMLDivElement>) => { e.preventDefault(); setDragOver(true) }}
               onDragLeave={() => setDragOver(false)}
-              className="rounded-md p-5 text-center cursor-pointer transition-colors"
+              className={`rounded-md text-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--t-accent)] ${selectedFiles.length > 0 ? 'p-2.5' : 'p-5'}`}
               style={{
                 background: dragOver ? 'var(--t-accent-muted-bg)' : 'var(--t-surface)',
                 border: `1px dashed ${dragOver ? 'var(--t-accent-muted-border)' : 'rgba(255,255,255,0.15)'}`,
               }}
             >
-              <Upload className="w-5 h-5 mx-auto mb-2 text-[#8a8f98]" strokeWidth={1.75} />
-              <p className="text-[12px] text-[#d0d6e0]" style={sans}>
-                Déposer un fichier ou cliquer
-              </p>
-              <p className="text-[11px] text-[#62666d] mt-0.5" style={mono}>
-                .txt · .pdf · .docx
-              </p>
+              {selectedFiles.length === 0 ? (
+                <>
+                  <Upload className="w-5 h-5 mx-auto mb-2 text-[#8a8f98]" strokeWidth={1.75} />
+                  <p className="text-[12px] text-[#d0d6e0]" style={sans}>
+                    Déposer un ou plusieurs documents, ou cliquer
+                  </p>
+                  <p className="text-[11px] text-[#62666d] mt-0.5" style={mono}>
+                    .txt · .pdf · .docx · {MAX_PHRASE_DOCUMENTS} max
+                  </p>
+                </>
+              ) : (
+                <p className="flex items-center justify-center gap-1.5 text-[12px] text-[#d0d6e0] m-0" style={sans}>
+                  <Plus className="w-3 h-3" strokeWidth={2} />
+                  Ajouter un autre document
+                </p>
+              )}
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 accept=".txt,.pdf,.docx"
                 onChange={handleFileInputChange}
                 className="hidden"
               />
-            </div>
-          ) : (
-            <div
-              className="flex items-center gap-2 rounded-md px-3 py-2.5"
-              style={{
-                background: 'var(--t-accent-muted-bg)',
-                border: '1px solid var(--t-accent-muted-border)',
-              }}
-            >
-              <File className="w-4 h-4 text-[#828fff] shrink-0" strokeWidth={1.75} />
-              <span className="text-[12px] text-[#f7f8f8] flex-1 truncate" style={sans}>
-                {selectedFile.name}
-              </span>
-              <button
-                onClick={() => { setSelectedFile(null); if (fileInputRef.current) fileInputRef.current.value = '' }}
-                className="text-[#8a8f98] hover:text-[#fca5a5] transition-colors"
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
             </div>
           )}
 
@@ -275,7 +307,7 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: P
             >
               <textarea
                 value={manualText}
-                onChange={(e) => { setManualText(e.target.value); setSelectedFile(null) }}
+                onChange={(e) => { setManualText(e.target.value); setSelectedFiles([]) }}
                 placeholder={'Nanga def ?\nMaa ngi fi rekk.'}
                 rows={4}
                 className="w-full bg-transparent border-0 outline-none text-[#f7f8f8] text-[13px] resize-y"
@@ -306,7 +338,7 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: P
               }}
             >
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.75} />
-              <span>{addSuccess}</span>
+              <span className="whitespace-pre-line">{addSuccess}</span>
             </div>
           )}
 
@@ -321,7 +353,7 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: P
             </button>
             <button
               onClick={handleAddPhrases}
-              disabled={adding || (!selectedFile && !manualText.trim())}
+              disabled={adding || (selectedFiles.length === 0 && !manualText.trim())}
               className="inline-flex items-center gap-1.5 h-[30px] px-3 text-[12px] rounded-md transition-colors disabled:opacity-40"
               style={{
                 ...sans,
@@ -338,6 +370,12 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded }: P
       )}
 
       {/* Liste */}
+      {truncated && (
+        <p className="mb-3 px-3 py-2 rounded-md text-[12px] text-[#8a8f98]" style={{ ...sans, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' }}>
+          {phrases.length.toLocaleString('fr-FR')} premières phrases affichées sur {total.toLocaleString('fr-FR')}. Les autres sont bien dans le projet et dans les exports.
+        </p>
+      )}
+
       {phrases.length === 0 ? (
         <EmptyState />
       ) : (

@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../hooks/use-auth'
 import { useSpeakerGuard } from '../hooks/use-speaker-guard'
-import { supabase } from '../lib/supabase'
+import { saveSpeakerProfile } from '../lib/speaker-profile-save'
 import { LANGUAGES } from '../lib/languages'
 import { PublicLayout } from '../components/layout/public-layout'
 import { Field } from '../components/ui/field'
@@ -98,10 +98,9 @@ export function SpeakerOnboardingPage() {
     setError('')
     setLoading(true)
 
-    const { error: err } = await (supabase
-      .from('speaker_profiles')
-      .upsert({
-        id: user.id,
+    let err: { message: string } | null = null
+    try {
+      await saveSpeakerProfile(user.id, {
         gender: form.gender || null,
         date_of_birth: form.date_of_birth || null,
         city: form.city || null,
@@ -111,7 +110,10 @@ export function SpeakerOnboardingPage() {
         bio: form.bio || null,
         verification_status: 'approved',
         is_available: true,
-      } as unknown as never) as unknown as Promise<{ error: { message: string } | null }>)
+      })
+    } catch (e) {
+      err = { message: e instanceof Error ? e.message : 'Erreur lors de l\'enregistrement du profil' }
+    }
 
     if (err) { setError(err.message); setLoading(false); return }
     navigate('/speaker/dashboard')

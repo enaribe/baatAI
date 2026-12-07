@@ -34,11 +34,10 @@ export function useWallet(speakerId: string | undefined): UseWalletResult {
         .select('*')
         .eq('speaker_id', speakerId)
         .order('created_at', { ascending: false }),
+      // Solde : colonne non lisible directement depuis 071, d'où la RPC.
       supabase
-        .from('speaker_profiles')
-        .select('wallet_balance_fcfa')
-        .eq('id', speakerId)
-        .single() as unknown as Promise<{ data: { wallet_balance_fcfa: number } | null; error: unknown }>,
+        .rpc('my_speaker_profile')
+        .maybeSingle() as unknown as Promise<{ data: { wallet_balance_fcfa: number } | null; error: unknown }>,
     ])
     if (txRes.error) setError(txRes.error.message)
     setTransactions(txRes.data ?? [])
