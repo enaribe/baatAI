@@ -83,6 +83,8 @@ Deno.serve(async (req) => {
       "application/pdf",
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document", // .docx
       "application/msword", // .doc (rarement utilisé mais accepté)
+      "text/markdown", // .md
+      "text/x-markdown",
     ]);
     const ALLOWED_EXT = /\.(txt|csv|pdf|docx?|md)$/i;
 
@@ -97,7 +99,7 @@ Deno.serve(async (req) => {
     const extOk = ALLOWED_EXT.test(file.name);
     if (!mimeOk || !extOk) {
       return new Response(
-        JSON.stringify({ error: "Format non supporté. Formats acceptés : .txt, .csv, .pdf, .docx" }),
+        JSON.stringify({ error: "Format non supporté. Formats acceptés : .txt, .md, .pdf, .docx" }),
         { status: 415, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }

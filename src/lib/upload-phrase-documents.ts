@@ -3,7 +3,7 @@ import { supabase } from './supabase'
 /** Nombre de documents envoyables en une fois (envoi un par un). */
 export const MAX_PHRASE_DOCUMENTS = 10
 
-export const PHRASE_DOCUMENT_EXTENSIONS = ['.txt', '.pdf', '.docx']
+export const PHRASE_DOCUMENT_EXTENSIONS = ['.txt', '.md', '.pdf', '.docx']
 
 export function isPhraseDocument(file: File): boolean {
   const ext = '.' + (file.name.split('.').pop() ?? '').toLowerCase()
@@ -29,7 +29,7 @@ export function mergeDocumentSelection(current: File[], incoming: File[]): { fil
   const merged = [...current, ...accepted]
   const files = merged.slice(0, MAX_PHRASE_DOCUMENTS)
   const warnings: string[] = []
-  if (rejected > 0) warnings.push(`${rejected} fichier${rejected > 1 ? 's' : ''} ignoré${rejected > 1 ? 's' : ''} (formats acceptés : .txt, .pdf, .docx).`)
+  if (rejected > 0) warnings.push(`${rejected} fichier${rejected > 1 ? 's' : ''} ignoré${rejected > 1 ? 's' : ''} (formats acceptés : .txt, .md, .pdf, .docx).`)
   if (merged.length > files.length) warnings.push(`${MAX_PHRASE_DOCUMENTS} documents maximum par envoi.`)
   return { files, warning: warnings.join(' ') }
 }

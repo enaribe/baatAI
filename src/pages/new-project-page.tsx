@@ -608,7 +608,7 @@ export function NewProjectPage() {
                     onClick={() => fileInputRef.current?.click()}
                     icon={<Upload className="w-4 h-4" strokeWidth={1.75} />}
                     title="Uploader des documents"
-                    desc={`.txt, .pdf ou .docx — jusqu'à ${MAX_PHRASE_DOCUMENTS}, extraction automatique`}
+                    desc={`.txt, .md, .pdf ou .docx — jusqu'à ${MAX_PHRASE_DOCUMENTS}, extraction automatique`}
                   />
                   <SourceCard
                     active={false}
@@ -622,7 +622,7 @@ export function NewProjectPage() {
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept=".txt,.pdf,.docx"
+                  accept=".txt,.md,.pdf,.docx"
                   onChange={handleFileInputChange}
                   className="hidden"
                 />
@@ -904,7 +904,7 @@ export function NewProjectPage() {
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept=".txt,.pdf,.docx"
+                  accept=".txt,.md,.pdf,.docx"
                   onChange={handleFileInputChange}
                   className="hidden"
                 />

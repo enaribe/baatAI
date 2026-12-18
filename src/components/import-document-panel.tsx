@@ -130,7 +130,7 @@ export function ImportDocumentPanel({ projectId, onImported }: ImportDocumentPan
       <input
         ref={inputRef}
         type="file"
-        accept=".txt,.pdf,.docx"
+        accept=".txt,.md"
         onChange={onPick}
         className="hidden"
         id="import-doc-input"
@@ -162,7 +162,7 @@ export function ImportDocumentPanel({ projectId, onImported }: ImportDocumentPan
         >
           <FileUp className="w-5 h-5 text-[#8a8f98]" strokeWidth={1.5} />
           <span className="text-[12px] text-[#d0d6e0]" style={sans}>
-            Choisir un fichier .txt, .pdf ou .docx
+            Choisir un fichier .txt ou .md
           </span>
           <span className="text-[11px] text-[#62666d]" style={mono}>
             max {IMPORT_DOC_MAX_BYTES / (1024 * 1024)} Mo

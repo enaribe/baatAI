@@ -264,7 +264,7 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded, tot
                     Déposer un ou plusieurs documents, ou cliquer
                   </p>
                   <p className="text-[11px] text-[#62666d] mt-0.5" style={mono}>
-                    .txt · .pdf · .docx · {MAX_PHRASE_DOCUMENTS} max
+                    .txt · .md · .pdf · .docx · {MAX_PHRASE_DOCUMENTS} max
                   </p>
                 </>
               ) : (
@@ -277,7 +277,7 @@ export function PhraseList({ phrases, recordings, projectId, onPhrasesAdded, tot
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".txt,.pdf,.docx"
+                accept=".txt,.md,.pdf,.docx"
                 onChange={handleFileInputChange}
                 className="hidden"
               />
