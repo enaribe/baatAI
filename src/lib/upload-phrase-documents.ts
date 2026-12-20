@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { runAsActivity } from './session-activity'
 
 /** Nombre de documents envoyables en une fois (envoi un par un). */
 export const MAX_PHRASE_DOCUMENTS = 10
@@ -54,14 +55,14 @@ export async function uploadPhraseDocument(file: File, projectId: string): Promi
   formData.append('file', file)
   formData.append('project_id', projectId)
 
-  const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/upload-phrases`, {
+  const res = await runAsActivity(() => fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/upload-phrases`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${session.access_token}`,
       apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
     },
     body: formData,
-  })
+  }))
   const json = (await res.json()) as {
     data?: { total_phrases?: number; duplicates_skipped?: number }
     error?: string

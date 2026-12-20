@@ -4,6 +4,7 @@ import { Loader2 } from 'lucide-react'
 import { AuthProvider } from './contexts/auth-context'
 import { ToastProvider } from './contexts/toast-context'
 import { ToastContainer } from './components/ui/toast'
+import { IdleLogoutModal } from './components/idle-logout-modal'
 import { ProtectedRoute } from './components/protected-route'
 import { AppLayout } from './components/layout/app-layout'
 import { SpeakerLayout } from './components/layout/speaker-layout'
@@ -56,6 +57,7 @@ export function App() {
       <AuthProvider>
         <ToastProvider>
           <ToastContainer />
+          <IdleLogoutModal />
           <Suspense fallback={<PageFallback />}>
           <Routes>
             {/* ── Public routes (chaque page gère son propre PublicLayout) ── */}

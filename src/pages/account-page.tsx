@@ -3,6 +3,7 @@ import { Mail, User, Building2, AlertTriangle, ArrowLeft } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../hooks/use-auth'
 import { DeleteAccountModal } from '../components/delete-account-modal'
+import { SignOutEverywhereSection } from '../components/sign-out-everywhere-section'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
 const mono = { fontFamily: 'var(--font-mono)' }
@@ -69,6 +70,8 @@ export function AccountPage() {
             )}
           </div>
         </section>
+
+        <SignOutEverywhereSection />
 
         {/* Zone danger */}
         <section className="mt-10">

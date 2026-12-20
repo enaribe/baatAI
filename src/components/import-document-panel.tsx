@@ -2,6 +2,7 @@ import { useState, useRef, useCallback } from 'react'
 import type { ChangeEvent } from 'react'
 import { FileUp, File, X, Loader2, Languages } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { runAsActivity } from '../lib/session-activity'
 import {
   IMPORT_DOC_MAX_BYTES, SUBTOPIC_TITLE_MIN, SUBTOPIC_TITLE_MAX,
 } from '../lib/quotas'
@@ -62,14 +63,14 @@ export function ImportDocumentPanel({ projectId, onImported }: ImportDocumentPan
       formData.append('subtopic_title', trimmed)
 
       const fnUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/import-document-translate`
-      const res = await fetch(fnUrl, {
+      const res = await runAsActivity(() => fetch(fnUrl, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${session.access_token}`,
           apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
         },
         body: formData,
-      })
+      }))
       const json = await res.json() as { error?: string }
       if (!res.ok) throw new Error(json.error ?? "Erreur lors de l'import")
 

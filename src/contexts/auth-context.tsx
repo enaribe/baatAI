@@ -2,6 +2,7 @@ import { createContext, useEffect, useState, useCallback, useRef } from 'react'
 import type { ReactNode } from 'react'
 import type { User, Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
+import { clearActivity, readIdleState } from '../lib/session-activity'
 import type { UserRole } from '../types/database'
 
 export interface AuthContextValue {
@@ -17,7 +18,12 @@ export interface AuthContextValue {
     role: UserRole,
     organization?: string,
   ) => Promise<{ error: Error | null }>
+  /** Ferme la session de cet appareil seulement. */
   signOut: () => Promise<void>
+  /** Ferme les sessions de tous les appareils. */
+  signOutEverywhere: () => Promise<{ error: Error | null }>
+  /** Inactivité : ferme cet appareil puis recharge sur /login. */
+  signOutIdle: () => Promise<void>
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)
@@ -31,6 +37,39 @@ function extractRole(user: User | null): UserRole | null {
   const raw = (user.user_metadata?.role ?? null) as string | null
   if (raw === 'client' || raw === 'speaker' || raw === 'admin') return raw
   return null
+}
+
+/**
+ * Ferme la session de cet appareil. Sans réseau, supabase-js renvoie une
+ * erreur et GARDE la session dans le navigateur : on l'efface alors nous-mêmes.
+ */
+async function closeLocalSession(): Promise<void> {
+  const { error } = await supabase.auth.signOut({ scope: 'local' })
+  if (error) {
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (/^sb-.+-auth-token/.test(key)) localStorage.removeItem(key)
+      }
+    } catch (err) {
+      console.error('[auth] session locale non effacée', err)
+    }
+  }
+  clearActivity()
+}
+
+let closingIdle: Promise<void> | null = null
+
+/** Plusieurs contrôles peuvent la demander en même temps : une seule fermeture. */
+function closeIdleSession(): Promise<void> {
+  closingIdle ??= closeLocalSession().finally(() => {
+    // Rechargement complet : plus rien du compte ne reste en mémoire.
+    window.location.replace('/login?account=inactive')
+  })
+  return closingIdle
+}
+
+function isIdleExpired(user: User, role: UserRole | null): boolean {
+  return role !== null && readIdleState(user.id, role).phase === 'expired'
 }
 
 interface ProfileCheck {
@@ -97,6 +136,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
       return
     }
 
+    // Onglet rouvert après une longue absence : on déconnecte avant
+    // d'afficher quoi que ce soit du compte (l'écran reste en chargement).
+    if (isIdleExpired(s.user, extractRole(s.user))) {
+      await closeIdleSession()
+      return
+    }
+
     // Évite les re-validations concurrentes (ex: storm de TOKEN_REFRESHED)
     if (validatingRef.current) {
       setSession(s)
@@ -135,6 +181,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
         return
       }
 
+      // Le rôle en base fait foi : même contrôle s'il diffère de celui du jeton.
+      if (isIdleExpired(s.user, check.role)) {
+        await closeIdleSession()
+        return
+      }
+
       setSession(s)
       setUser(s.user)
       setDbRole(check.role)
@@ -157,6 +209,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [syncSession])
 
   const signIn = useCallback(async (email: string, password: string) => {
+    clearActivity()
     const { error } = await supabase.auth.signInWithPassword({ email, password })
     return { error: error ? new Error(error.message) : null }
   }, [])
@@ -168,6 +221,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     userRole: UserRole = 'client',
     organization?: string,
   ) => {
+    clearActivity()
     const { error } = await supabase.auth.signUp({
       email,
       password,
@@ -184,15 +238,27 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [])
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut()
+    await closeLocalSession()
+    setSession(null)
+    setUser(null)
+    setDbRole(null)
   }, [])
+
+  const signOutEverywhere = useCallback(async () => {
+    const { error } = await supabase.auth.signOut({ scope: 'global' })
+    if (error) return { error: new Error(error.message) }
+    clearActivity()
+    return { error: null }
+  }, [])
+
+  const signOutIdle = useCallback(() => closeIdleSession(), [])
 
   // Role : on privilégie la valeur de la DB (source de vérité),
   // sinon fallback sur le JWT metadata pour ne pas casser pendant le loading.
   const role = dbRole ?? extractRole(user)
 
   return (
-    <AuthContext.Provider value={{ user, session, loading, role, signIn, signUp, signOut }}>
+    <AuthContext.Provider value={{ user, session, loading, role, signIn, signUp, signOut, signOutEverywhere, signOutIdle }}>
       {children}
     </AuthContext.Provider>
   )

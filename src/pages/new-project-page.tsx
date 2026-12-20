@@ -7,6 +7,7 @@ import {
   Languages as LanguagesIcon,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { runAsActivity } from '../lib/session-activity'
 import { useAuth } from '../hooks/use-auth'
 import { parseTextToPhrases } from '../lib/text-parser'
 import {
@@ -290,7 +291,7 @@ export function NewProjectPage() {
           const { data: { session } } = await supabase.auth.getSession()
           if (!session) throw new Error('Session expirée, reconnectez-vous.')
           const fnUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate-subtopics-plan`
-          const fnRes = await fetch(fnUrl, {
+          const fnRes = await runAsActivity(() => fetch(fnUrl, {
             method: 'POST',
             headers: {
               Authorization: `Bearer ${session.access_token}`,
@@ -303,7 +304,7 @@ export function NewProjectPage() {
               language: languageLabel,
               total_count: aiTotalCount,
             }),
-          })
+          }))
           const fnJson = await fnRes.json()
           if (!fnRes.ok) throw new Error(fnJson.error ?? 'Erreur lors de la génération du plan')
         }
@@ -319,14 +320,14 @@ export function NewProjectPage() {
           formData.append('subtopic_title', importTitle.trim())
 
           const fnUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/import-document-translate`
-          const fnRes = await fetch(fnUrl, {
+          const fnRes = await runAsActivity(() => fetch(fnUrl, {
             method: 'POST',
             headers: {
               Authorization: `Bearer ${session.access_token}`,
               apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
             },
             body: formData,
-          })
+          }))
           setUploading(false)
           const fnJson = await fnRes.json()
           if (!fnRes.ok) throw new Error(fnJson.error ?? "Erreur lors de l'import")

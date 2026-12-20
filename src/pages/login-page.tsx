@@ -26,6 +26,9 @@ export function LoginPage() {
     if (reason === 'suspended') {
       return 'Votre compte a été suspendu. Contactez le support pour plus d\'informations.'
     }
+    if (reason === 'inactive') {
+      return 'Vous avez été déconnecté après une période d\'inactivité.'
+    }
     return null
   }, [searchParams])
 

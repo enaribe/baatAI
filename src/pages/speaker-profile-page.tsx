@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import type { Gender } from '../types/database'
 import { DeleteAccountModal } from '../components/delete-account-modal'
+import { SignOutEverywhereSection } from '../components/sign-out-everywhere-section'
 import { VoiceSampleSection } from '../components/voice-sample-section'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -385,6 +386,8 @@ export function SpeakerProfilePage() {
             </div>
           </aside>
         </div>
+
+        <SignOutEverywhereSection />
       </div>
 
       <DeleteAccountModal open={deleteOpen} onClose={() => setDeleteOpen(false)} />
