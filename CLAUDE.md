@@ -48,8 +48,8 @@ src/
 │   │                  # progress-bar, skeleton, toast, confirm-modal, audio-player,
 │   │                  # waveform, static-waveform, logo, theme-toggle
 │   ├── layout/        # app-layout (client), speaker-layout, admin-layout, public-layout
-│   ├── recruitment/   # Recrutement de locuteurs : discover-tab, sent-tab, team-tab,
-│   │                  # invite-drawer, speaker-match-card, match-disk, bulk-action-bar
+│   ├── recruitment/   # Recrutement de locuteurs : recruitment-panel, invite-drawer
+│   │                  # (suggestions, voir 074), sent-tab, team-tab
 │   └── [métier]       # subtopics-panel, phrase-list, drafts-table, export-panel,
 │                      # recording-list, project-card, stat-card, voice-sample-section...
 ├── pages/             # 1 fichier par route, kebab-case

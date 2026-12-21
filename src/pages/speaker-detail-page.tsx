@@ -20,6 +20,10 @@ export function SpeakerDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { speaker, loading, error, toggleFavorite } = useSpeakerDetail(id)
+  const { notify } = useToast()
+  const handleToggleFavorite = async () => {
+    if (!await toggleFavorite()) notify({ variant: 'error', message: 'Le favori n\'a pas pu être enregistré. Réessayez.' })
+  }
   const [inviteOpen, setInviteOpen] = useState(false)
 
   if (loading) {
@@ -83,7 +87,7 @@ export function SpeakerDetailPage() {
 
         <div className="ml-auto flex items-center gap-1.5">
           <button
-            onClick={toggleFavorite}
+            onClick={() => { void handleToggleFavorite() }}
             className="inline-flex items-center gap-1.5 h-[28px] px-2.5 text-[12px] rounded-md transition-colors"
             style={{
               ...sans,

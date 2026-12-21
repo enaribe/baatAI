@@ -278,9 +278,9 @@ function ProjectTime({ hours }: { hours?: MyProjectHours }) {
 }
 
 function ActiveCard({ project, hours }: ActiveProjectProps) {
-  const progress = project.total_phrases > 0
-    ? Math.round((project.recorded_phrases / project.total_phrases) * 100)
-    : 0
+  // Avancement du PROJET (phrases lues par tous), pas du locuteur : les
+  // phrases sont réparties entre locuteurs.
+  const progress = projectProgress(project)
 
   const rateDisplay = project.rate_per_hour_fcfa > 0
     ? new Intl.NumberFormat('fr-SN').format(project.rate_per_hour_fcfa) + ' FCFA/h'
@@ -350,7 +350,7 @@ function ActiveCard({ project, hours }: ActiveProjectProps) {
           className="absolute bottom-2 left-3 text-[10px] text-[var(--t-fg-4)] tabular-nums"
           style={mono}
         >
-          {project.recorded_phrases}/{project.total_phrases}
+          {myRecordingsLabel(project)}
         </span>
       </div>
 
@@ -388,8 +388,8 @@ function ActiveCard({ project, hours }: ActiveProjectProps) {
               style={{ width: `${progress}%` }}
             />
           </div>
-          <span className="text-[10px] text-[var(--t-fg-2)] tabular-nums shrink-0" style={mono}>
-            {progress}%
+          <span className="text-[10px] text-[var(--t-fg-2)] tabular-nums shrink-0" style={mono} title="Part des phrases du projet déjà lues, tous locuteurs confondus">
+            projet lu à {progress}%
           </span>
         </div>
       </div>
@@ -397,12 +397,22 @@ function ActiveCard({ project, hours }: ActiveProjectProps) {
   )
 }
 
+function projectProgress(project: ActiveSpeakerProject): number {
+  if (project.total_phrases === 0) return 0
+  return Math.round(((project.total_phrases - project.remaining_phrases) / project.total_phrases) * 100)
+}
+
+function myRecordingsLabel(project: ActiveSpeakerProject): string {
+  const n = project.my_recordings
+  return `${n} prise${n > 1 ? 's' : ''}`
+}
+
 /* ---------- ActiveRow (vue liste conservée) ---------- */
 
 function ActiveRow({ project, hours }: ActiveProjectProps) {
-  const progress = project.total_phrases > 0
-    ? Math.round((project.recorded_phrases / project.total_phrases) * 100)
-    : 0
+  // Avancement du PROJET (phrases lues par tous), pas du locuteur : les
+  // phrases sont réparties entre locuteurs.
+  const progress = projectProgress(project)
 
   const rateDisplay = project.rate_per_hour_fcfa > 0
     ? new Intl.NumberFormat('fr-SN').format(project.rate_per_hour_fcfa) + ' FCFA/h'
@@ -443,7 +453,7 @@ function ActiveRow({ project, hours }: ActiveProjectProps) {
             />
           </div>
           <span className="text-[11px] text-[var(--t-fg-4)] tabular-nums" style={mono}>
-            {project.recorded_phrases}/{project.total_phrases} · {progress}%
+            {myRecordingsLabel(project)} · projet lu à {progress}%
           </span>
         </div>
         <div className="mt-1 text-[11px] text-[var(--t-fg-3)]">

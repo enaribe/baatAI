@@ -6,6 +6,7 @@ import {
   ChevronRight,
 } from 'lucide-react'
 import { useSpeakers, type SpeakerListItem } from '../hooks/use-speakers'
+import { useToast } from '../hooks/use-toast'
 import { LANGUAGES } from '../lib/languages'
 import { StaticWaveform } from '../components/ui/static-waveform'
 import { formatReliability } from '../lib/speaker-stats'
@@ -39,7 +40,11 @@ export function SpeakersPage() {
     favoritesOnly: tab === 'favorites',
   }), [search, lang, gender, tab])
 
-  const { speakers, loading, error, toggleFavorite } = useSpeakers(filters)
+  const { speakers, loading, loadingMore, hasMore, loadMore, error, toggleFavorite } = useSpeakers(filters)
+  const { notify } = useToast()
+  const handleToggleFavorite = async (speakerId: string, currentlyFav: boolean) => {
+    if (!await toggleFavorite(speakerId, currentlyFav)) notify({ variant: 'error', message: 'Le favori n\'a pas pu être enregistré. Réessayez.' })
+  }
 
   const displayed = useMemo(() => {
     if (tab === 'recent') {
@@ -61,8 +66,8 @@ export function SpeakersPage() {
         <span className="text-[13px] text-[#f7f8f8]" style={{ ...sans, fontWeight: 510 }}>
           Locuteurs
         </span>
-        <span className="text-[11px] text-[#62666d] ml-1" style={mono}>
-          {speakers.length}
+        <span className="text-[11px] text-[#8a8f98] ml-1" style={mono} title={hasMore ? 'D\'autres locuteurs restent à afficher' : undefined}>
+          {speakers.length}{hasMore ? '+' : ''}
         </span>
 
         {/* Tabs */}
@@ -204,7 +209,7 @@ export function SpeakersPage() {
             <SpeakerCard
               key={s.speaker_id}
               speaker={s}
-              onToggleFavorite={() => toggleFavorite(s.speaker_id, s.is_favorite)}
+              onToggleFavorite={() => { void handleToggleFavorite(s.speaker_id, s.is_favorite) }}
             />
           ))}
         </div>
@@ -214,9 +219,24 @@ export function SpeakersPage() {
             <SpeakerRow
               key={s.speaker_id}
               speaker={s}
-              onToggleFavorite={() => toggleFavorite(s.speaker_id, s.is_favorite)}
+              onToggleFavorite={() => { void handleToggleFavorite(s.speaker_id, s.is_favorite) }}
             />
           ))}
+        </div>
+      )}
+
+      {!loading && hasMore && (
+        <div className="flex justify-center px-5 lg:px-8 pb-8">
+          <button
+            type="button"
+            onClick={() => { void loadMore() }}
+            disabled={loadingMore}
+            className="inline-flex items-center gap-1.5 h-[32px] px-3.5 text-[12px] rounded-md text-[#d0d6e0] hover:text-[#f7f8f8] transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7170ff]"
+            style={{ ...sans, fontWeight: 510, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.08)' }}
+          >
+            {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />}
+            Afficher plus de locuteurs
+          </button>
         </div>
       )}
     </div>

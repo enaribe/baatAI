@@ -4,6 +4,7 @@ import {
   UserPlus, Send, AlertTriangle,
 } from 'lucide-react'
 import { useMatchSpeakers, type MatchedSpeaker } from '../../hooks/use-match-speakers'
+import { setSpeakerFavorite } from '../../hooks/use-speakers'
 import { useToast } from '../../hooks/use-toast'
 import { supabase } from '../../lib/supabase'
 import { LANGUAGES } from '../../lib/languages'
@@ -145,24 +146,16 @@ export function InviteDrawer({ projectId, onClose }: InviteDrawerProps) {
 
   const toggleFavorite = async (speakerId: string) => {
     const currentlyFav = favorites.has(speakerId)
-    const next = new Set(favorites)
-    if (currentlyFav) next.delete(speakerId)
-    else next.add(speakerId)
-    setFavorites(next)
-
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return
-
-    if (currentlyFav) {
-      await (supabase
-        .from('client_favorite_speakers')
-        .delete()
-        .eq('client_id', user.id)
-        .eq('speaker_id', speakerId) as unknown as Promise<unknown>)
-    } else {
-      await (supabase
-        .from('client_favorite_speakers')
-        .insert({ client_id: user.id, speaker_id: speakerId } as never) as unknown as Promise<unknown>)
+    const apply = (fav: boolean) => setFavorites((prev) => {
+      const next = new Set(prev)
+      if (fav) next.add(speakerId)
+      else next.delete(speakerId)
+      return next
+    })
+    apply(!currentlyFav)
+    if (!await setSpeakerFavorite(speakerId, !currentlyFav)) {
+      apply(currentlyFav)
+      notify({ variant: 'error', message: 'Le favori n\'a pas pu être enregistré. Réessayez.' })
     }
   }
 
