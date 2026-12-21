@@ -343,6 +343,12 @@ export interface AvailableProject {
   is_public: boolean
   phrase_count: number
   funding_source: string | null
-  invitation_status: InvitationStatus | null
+  /** Seulement une invitation utilisable (075) : refusée ou expirée → null. */
+  invitation_status: 'pending' | 'accepted' | null
+  /** Phrases que personne n'a encore lues. */
+  remaining_phrases: number
+  /** Session du locuteur sur ce projet s'il y est déjà inscrit. */
+  session_id: string | null
+  my_recordings: number
 }
 

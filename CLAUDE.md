@@ -131,6 +131,8 @@ supabase/
 
 > **Suggestions de locuteurs (074).** `match_speakers_for_project` écarte les locuteurs qui ne parlent aucune langue du projet (`required_languages`, à défaut `target_language`) ou n'ont pas le genre exigé — même règle que `get_available_projects` côté locuteur. Score sur 100 : langues 20, dialecte 15, prises acceptées 25 (lissé), DNSMOS 20, échantillon 10, activité 10 ; le détail est renvoyé et affiché par `lib/match-reasons.ts`.
 
+> **Projets proposés au locuteur (075).** `get_available_projects` : projet actif avec des phrases encore non lues (ou déjà rejoint), et soit session existante, soit invitation acceptée ou en attente non expirée, soit projet public dans une langue du locuteur et au bon genre. `invitation_status` ne vaut que `pending` ou `accepted` : une invitation refusée ou expirée ne cache plus un projet public. Renvoie aussi `remaining_phrases`, `session_id`, `my_recordings`.
+
 **project_invitations** : id, project_id, speaker_id, invited_by, message, status (pending/accepted/declined/cancelled/expired), responded_at, expires_at (+14j).
 
 **peer_validations** : id, recording_id, validator_id, vote (bool), confidence (certain/unsure), notes. Un enregistrement est validé par consensus entre locuteurs.

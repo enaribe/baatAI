@@ -8,6 +8,7 @@ import {
 import { useAuth } from '../hooks/use-auth'
 import { useSpeakerProfile } from '../hooks/use-speaker-profile'
 import { useAvailableProjects } from '../hooks/use-available-projects'
+import { useToast } from '../hooks/use-toast'
 import { supabase } from '../lib/supabase'
 import { LANGUAGES } from '../lib/languages'
 import { StaticWaveform } from '../components/ui/static-waveform'
@@ -23,6 +24,7 @@ export function SpeakerProjectsPage() {
   const { profile } = useSpeakerProfile(user?.id)
   const { projects, loading } = useAvailableProjects(user?.id)
   const navigate = useNavigate()
+  const { notify } = useToast()
 
   const [search, setSearch] = useState('')
   const [filterLang, setFilterLang] = useState('')
@@ -46,31 +48,41 @@ export function SpeakerProjectsPage() {
   }, [projects, search, filterLang])
 
   const grouped = useMemo(() => {
-    const accepted = filtered.filter((p) => p.invitation_status === 'accepted')
-    const pending = filtered.filter((p) => p.invitation_status === 'pending')
-    const publicProjects = filtered.filter((p) => !p.invitation_status && p.is_public)
+    // « Mes projets » : déjà inscrit (session) ou invitation acceptée.
+    const accepted = filtered.filter((p) => isJoined(p))
+    const pending = filtered.filter((p) => !isJoined(p) && p.invitation_status === 'pending')
+    const publicProjects = filtered.filter((p) => !isJoined(p) && !p.invitation_status && p.is_public)
     return { accepted, pending, publicProjects }
   }, [filtered])
 
   const handleAccept = async (project: AvailableProject) => {
+    // Déjà inscrit : on reprend directement la session.
+    if (project.session_id) {
+      navigate(`/speaker/record/${project.session_id}`)
+      return
+    }
     setAcceptingId(project.project_id)
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string
-    const { data: { session } } = await supabase.auth.getSession()
-    if (!session) { setAcceptingId(null); return }
+    try {
+      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) throw new Error('Session expirée, reconnectez-vous.')
 
-    const res = await fetch(`${supabaseUrl}/functions/v1/accept-project`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.access_token}`,
-        apikey: import.meta.env.VITE_SUPABASE_ANON_KEY as string,
-      },
-      body: JSON.stringify({ project_id: project.project_id }),
-    })
-    const json = (await res.json()) as { data?: { session_id: string }; error?: string }
-    setAcceptingId(null)
-    if (json.data?.session_id) {
+      const res = await fetch(`${supabaseUrl}/functions/v1/accept-project`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+          apikey: import.meta.env.VITE_SUPABASE_ANON_KEY as string,
+        },
+        body: JSON.stringify({ project_id: project.project_id }),
+      })
+      const json = (await res.json()) as { data?: { session_id: string }; error?: string }
+      if (!json.data?.session_id) throw new Error(json.error ?? 'Impossible de rejoindre ce projet.')
       navigate(`/speaker/record/${json.data.session_id}`)
+    } catch (err) {
+      notify({ variant: 'error', message: err instanceof Error ? err.message : 'Impossible de rejoindre ce projet.' })
+    } finally {
+      setAcceptingId(null)
     }
   }
 
@@ -156,7 +168,7 @@ export function SpeakerProjectsPage() {
         <>
           {grouped.accepted.length > 0 && (
             <GridSection
-              title="Invitations acceptées"
+              title="Mes projets"
               count={grouped.accepted.length}
               icon={<CheckCircle2 className="w-3.5 h-3.5 text-[#10b981]" strokeWidth={2} />}
               projects={grouped.accepted}
@@ -189,7 +201,7 @@ export function SpeakerProjectsPage() {
         <>
           {grouped.accepted.length > 0 && (
             <ListSection
-              title="Invitations acceptées"
+              title="Mes projets"
               count={grouped.accepted.length}
               icon={<CheckCircle2 className="w-3.5 h-3.5 text-[#10b981]" strokeWidth={2} />}
             >
@@ -330,8 +342,9 @@ function ProjectCard({
     : 'Bénévole'
 
   const code = `BAA-${project.project_id.slice(0, 4).toUpperCase()}`
-  const isPending = project.invitation_status === 'pending'
-  const isAccepted = project.invitation_status === 'accepted'
+  const isAccepted = isJoined(project)
+  const isPending = !isAccepted && project.invitation_status === 'pending'
+  const finished = isAccepted && project.remaining_phrases === 0
 
   return (
     <div
@@ -374,7 +387,7 @@ function ProjectCard({
             }}
           >
             <CheckCircle2 className="w-2.5 h-2.5" strokeWidth={2.5} />
-            Acceptée
+            {project.session_id ? 'Inscrit' : 'Acceptée'}
           </span>
         )}
         {isPending && (
@@ -447,7 +460,7 @@ function ProjectCard({
         <div className="flex items-center gap-1.5 text-[11px] text-[var(--t-fg-3)]" style={sans}>
           <span>{project.language_label ?? project.target_language}</span>
           <span className="text-[var(--t-fg-5)]">·</span>
-          <span style={mono}>{project.phrase_count} phrases</span>
+          <span style={mono}>{remainingLabel(project)}</span>
         </div>
 
         {/* Action CTA */}
@@ -470,7 +483,7 @@ function ProjectCard({
           ) : (
             <button
               onClick={onAccept}
-              disabled={busy}
+              disabled={busy || finished}
               className="w-full inline-flex items-center justify-center gap-1 h-[30px] text-[12px] rounded-md transition-colors disabled:opacity-50"
               style={{
                 ...sans,
@@ -483,11 +496,13 @@ function ProjectCard({
               {busy ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
               ) : (
-                <>
-                  <Play className="w-3 h-3 ml-0.5" strokeWidth={2} />
-                  {isAccepted ? 'Continuer' : 'Commencer'}
-                  <ChevronRight className="w-3 h-3" strokeWidth={1.75} />
-                </>
+                finished ? 'Plus de phrase à lire' : (
+                  <>
+                    <Play className="w-3 h-3 ml-0.5" strokeWidth={2} />
+                    {isAccepted ? 'Continuer' : 'Commencer'}
+                    <ChevronRight className="w-3 h-3" strokeWidth={1.75} />
+                  </>
+                )
               )}
             </button>
           )}
@@ -538,7 +553,9 @@ function ProjectRow({
     : 'Bénévole'
 
   const code = `BAA-${project.project_id.slice(0, 4).toUpperCase()}`
-  const isPending = project.invitation_status === 'pending'
+  const isAccepted = isJoined(project)
+  const isPending = !isAccepted && project.invitation_status === 'pending'
+  const finished = isAccepted && project.remaining_phrases === 0
 
   return (
     <div className="group flex items-center gap-3 h-[44px] px-5 lg:px-8 border-b border-[var(--t-surface-2)] hover:bg-[var(--t-surface)] transition-colors">
@@ -556,7 +573,7 @@ function ProjectRow({
         {project.language_label ?? project.target_language}
       </span>
       <span className="text-[11px] text-[var(--t-fg-4)] tabular-nums hidden sm:inline" style={mono}>
-        {project.phrase_count} phrases
+        {remainingLabel(project)}
       </span>
       <span className="text-[11px] text-[var(--t-fg-2)] tabular-nums" style={mono}>
         {rateDisplay}
@@ -579,7 +596,7 @@ function ProjectRow({
       ) : (
         <button
           onClick={onAction}
-          disabled={busy}
+          disabled={busy || finished}
           className="ml-2 inline-flex items-center gap-1 h-[26px] px-2.5 text-[12px] rounded-md transition-colors disabled:opacity-50"
           style={{
             ...sans,
@@ -592,16 +609,34 @@ function ProjectRow({
           {busy ? (
             <Loader2 className="w-3 h-3 animate-spin" />
           ) : (
-            <>
-              <Play className="w-3 h-3 ml-0.5" strokeWidth={2} />
-              {project.invitation_status === 'accepted' ? 'Continuer' : 'Commencer'}
-              <ChevronRight className="w-3 h-3" strokeWidth={1.75} />
-            </>
+            finished ? 'Terminé' : (
+              <>
+                <Play className="w-3 h-3 ml-0.5" strokeWidth={2} />
+                {isAccepted ? 'Continuer' : 'Commencer'}
+                <ChevronRight className="w-3 h-3" strokeWidth={1.75} />
+              </>
+            )
           )}
         </button>
       )}
     </div>
   )
+}
+
+/* ---------- Helpers ---------- */
+
+/** Déjà inscrit (session) ou invitation acceptée. */
+function isJoined(project: AvailableProject): boolean {
+  return project.session_id !== null || project.invitation_status === 'accepted'
+}
+
+/** « 120 à lire · 14 prises » : ce qui reste, et ce que le locuteur a déjà fait. */
+function remainingLabel(project: AvailableProject): string {
+  const left = project.remaining_phrases === 0
+    ? 'plus rien à lire'
+    : `${new Intl.NumberFormat('fr-SN').format(project.remaining_phrases)} à lire`
+  if (project.my_recordings === 0) return left
+  return `${left} · ${project.my_recordings} prise${project.my_recordings > 1 ? 's' : ''}`
 }
 
 /* ---------- LangPill ---------- */
