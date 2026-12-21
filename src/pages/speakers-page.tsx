@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  Users, Search, Filter, ChevronDown, Star, Heart,
+  Users, Search, ChevronDown, Star, Heart,
   LayoutGrid, List as ListIcon, ShieldCheck, Loader2, MapPin,
   ChevronRight,
 } from 'lucide-react'
@@ -60,7 +60,8 @@ export function SpeakersPage() {
   return (
     <div className="min-h-screen">
       {/* Top bar */}
-      <header className="sticky top-0 z-10 flex items-center gap-3 px-5 lg:px-8 h-[52px] border-b border-[rgba(255,255,255,0.05)] bg-[rgba(8,9,10,0.9)] backdrop-blur-md">
+      {/* Mobile : titre et vue sur une ligne, onglets en dessous (défilables). Desktop : une seule ligne. */}
+      <header className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 px-5 lg:px-8 py-2.5 lg:py-0 lg:h-[52px] border-b border-[rgba(255,255,255,0.05)] bg-[rgba(8,9,10,0.9)] backdrop-blur-md">
         <Users className="w-[13px] h-[13px] text-[#8a8f98]" strokeWidth={1.75} />
         <span className="text-[13px] text-[#f7f8f8]" style={{ ...sans, fontWeight: 510 }}>
           Locuteurs
@@ -70,7 +71,7 @@ export function SpeakersPage() {
         </span>
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 ml-4 overflow-x-auto">
+        <div className="order-last w-full lg:order-none lg:w-auto lg:ml-4 flex items-center gap-1 overflow-x-auto -mx-5 px-5 lg:mx-0 lg:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <Tab active={tab === 'all'} onClick={() => setTab('all')}>
             Tous
           </Tab>
@@ -101,8 +102,8 @@ export function SpeakersPage() {
       </header>
 
       {/* Filter bar */}
-      <div className="flex items-center gap-2 px-5 lg:px-8 py-3 border-b border-[rgba(255,255,255,0.05)] flex-wrap">
-        <div className="relative flex-1 min-w-[200px] max-w-[360px]">
+      <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center px-5 lg:px-8 py-3 border-b border-[rgba(255,255,255,0.05)]">
+        <div className="relative w-full lg:flex-1 lg:min-w-[200px] lg:max-w-[360px]">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-[13px] h-[13px] text-[#62666d] pointer-events-none" strokeWidth={1.75} />
           <input
             type="text"
@@ -114,7 +115,9 @@ export function SpeakersPage() {
           />
         </div>
 
-        <div className="flex items-center gap-1 overflow-x-auto">
+        {/* Langues et genre : une ligne défilable sur mobile, sans barre visible. */}
+        <div className="flex items-center gap-3 overflow-x-auto -mx-5 px-5 lg:mx-0 lg:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex items-center gap-1 shrink-0">
           <FilterPill active={!lang} onClick={() => setLang('')}>
             Toutes langues
           </FilterPill>
@@ -129,7 +132,8 @@ export function SpeakersPage() {
           ))}
         </div>
 
-        <div className="flex items-center gap-1 overflow-x-auto">
+        <span className="w-px h-4 bg-[rgba(255,255,255,0.08)] shrink-0" aria-hidden="true" />
+        <div className="flex items-center gap-1 shrink-0">
           <FilterPill active={!gender} onClick={() => setGender('')}>
             Tous
           </FilterPill>
@@ -146,10 +150,7 @@ export function SpeakersPage() {
             Femme
           </FilterPill>
         </div>
-
-        <button className="ml-auto w-[28px] h-[28px] flex items-center justify-center rounded-md text-[#8a8f98] hover:text-[#f7f8f8] hover:bg-[rgba(255,255,255,0.04)] transition-colors">
-          <Filter className="w-[13px] h-[13px]" strokeWidth={1.75} />
-        </button>
+        </div>
       </div>
 
       {error && (
