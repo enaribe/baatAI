@@ -6,7 +6,7 @@ import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Select } from './ui/select'
 import { Textarea } from './ui/textarea'
-import { LANGUAGES } from '../lib/languages'
+import { LANGUAGES, getDialectsForLanguage, getLanguageLabel } from '../lib/languages'
 import type { Project, ProjectUsageType, RequiredGender } from '../types/database'
 
 interface ProjectSettingsPanelProps {
@@ -40,6 +40,7 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
     project.rate_per_hour_fcfa > 0 ? String(project.rate_per_hour_fcfa) : '5000',
   )
   const [requiredLanguages, setRequiredLanguages] = useState<string[]>(project.required_languages ?? [])
+  const [requiredDialects, setRequiredDialects] = useState<string[]>(project.required_dialects ?? [])
   const [requiredGender, setRequiredGender] = useState<RequiredGender | 'any'>(project.required_gender ?? 'any')
   const [minSpeakers, setMinSpeakers] = useState<string>(project.min_speakers != null ? String(project.min_speakers) : '')
   const [maxSpeakers, setMaxSpeakers] = useState<string>(project.max_speakers != null ? String(project.max_speakers) : '')
@@ -55,7 +56,7 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
 
   useEffect(() => { setDirty(true) }, [
     name, description, usageType, isPublic, isVolunteer, rateInput,
-    requiredLanguages, requiredGender, minSpeakers, maxSpeakers,
+    requiredLanguages, requiredDialects, requiredGender, minSpeakers, maxSpeakers,
     ageMin, ageMax, fundingSource, consentRequired, consentText,
   ])
 
@@ -64,6 +65,20 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
 
   const rateValue = isVolunteer ? 0 : parseInt(rateInput, 10) || 0
   const rateValid = isVolunteer || rateValue >= MIN_RATE
+
+  // Langues dont on propose les dialectes : celles exigées, sinon la langue
+  // du projet (même règle que les suggestions, migration 074).
+  const dialectLanguages = requiredLanguages.length > 0 ? requiredLanguages : [project.target_language]
+  // Un dialecte d'une langue retirée ne compte plus : on ne l'enregistre pas.
+  const keptDialects = requiredDialects.filter((d) =>
+    dialectLanguages.some((code) => getDialectsForLanguage(code).includes(d)),
+  )
+
+  const toggleDialect = (dialect: string) => {
+    setRequiredDialects((list) =>
+      list.includes(dialect) ? list.filter((d) => d !== dialect) : [...list, dialect],
+    )
+  }
 
   const toggleLanguage = (code: string) => {
     setRequiredLanguages((langs) =>
@@ -97,6 +112,7 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
         is_public: isPublic,
         rate_per_hour_fcfa: rateValue,
         required_languages: requiredLanguages,
+        required_dialects: keptDialects,
         required_gender: requiredGender === 'any' ? null : requiredGender,
         min_speakers: minSpeakers ? parseInt(minSpeakers, 10) : null,
         max_speakers: maxSpeakers ? parseInt(maxSpeakers, 10) : null,
@@ -119,7 +135,7 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
     setDirty(false)
     onUpdated()
   }, [
-    rateValid, name, description, usageType, isPublic, rateValue, requiredLanguages,
+    rateValid, name, description, usageType, isPublic, rateValue, requiredLanguages, keptDialects,
     requiredGender, minSpeakers, maxSpeakers, ageMin, ageMax, fundingSource,
     consentRequired, consentText, project.id, notify, onUpdated,
   ])
@@ -282,6 +298,51 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
             })}
           </div>
         </div>
+        <div>
+          <label className="block text-sm font-semibold text-sand-800 dark:text-sand-200 mb-2">
+            Dialectes recherchés
+          </label>
+          <p className="text-xs text-sand-500 dark:text-sand-400 mb-2.5">
+            Facultatif. Les locuteurs de ces variétés passent en tête des suggestions ; les autres restent proposés.
+          </p>
+          <div className="space-y-2.5">
+            {dialectLanguages.map((code) => {
+              const options = getDialectsForLanguage(code)
+              if (options.length === 0) return null
+              return (
+                <div key={code}>
+                  {dialectLanguages.length > 1 && (
+                    <p className="text-[11px] font-semibold text-sand-500 dark:text-sand-400 mb-1.5">
+                      {getLanguageLabel(code)}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-1.5">
+                    {options.map((dialect) => {
+                      const active = requiredDialects.includes(dialect)
+                      return (
+                        <button
+                          key={dialect}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleDialect(dialect)}
+                          className={[
+                            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all',
+                            active
+                              ? 'bg-secondary-50 dark:bg-secondary-900/30 border-secondary-400 text-secondary-700 dark:text-secondary-300'
+                              : 'border-sand-200 dark:border-sand-700 text-sand-600 dark:text-sand-400 hover:border-sand-300',
+                          ].join(' ')}
+                        >
+                          {active && <Check className="w-3 h-3" />}
+                          {dialect}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
         <Select
           id="settings-gender"
           label="Genre du locuteur"
@@ -356,7 +417,8 @@ export function ProjectSettingsPanel({ project, onUpdated }: ProjectSettingsPane
       </Section>
 
       {/* Barre de sauvegarde fixée en bas */}
-      <div className="sticky bottom-4 z-10">
+      {/* mr-14 : laisse la place du bouton de feedback, fixé en bas à droite. */}
+      <div className="sticky bottom-4 z-10 mr-14">
         <div className={[
           'flex items-center justify-between gap-3 p-3 rounded-2xl shadow-lg border backdrop-blur-xl transition-all',
           dirty

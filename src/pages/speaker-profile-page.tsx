@@ -264,7 +264,7 @@ export function SpeakerProfilePage() {
 
             {/* Save sticky */}
             <div
-              className="sticky bottom-4 flex items-center justify-between gap-3 px-4 py-3 rounded-md backdrop-blur-md"
+              className="sticky bottom-4 mr-14 flex items-center justify-between gap-3 px-4 py-3 rounded-md backdrop-blur-md"
               style={{
                 background: 'rgba(15,16,17,0.9)',
                 border: '1px solid var(--t-border)',
