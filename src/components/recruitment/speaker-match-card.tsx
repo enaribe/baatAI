@@ -31,7 +31,7 @@ export function SpeakerMatchCard({
   const alreadyInvited = speaker.invitation_status === 'pending' || speaker.invitation_status === 'accepted'
   const canSelect = !alreadyInvited
   const validatedDisplay = new Intl.NumberFormat('fr-SN').format(speaker.total_validated)
-  const reliabilityPct = Math.round(speaker.reliability_score * 100)
+  const reliabilityPct = speaker.reliability_score === null ? null : Math.round(speaker.reliability_score * 100)
 
   return (
     <div
@@ -100,7 +100,7 @@ export function SpeakerMatchCard({
             {speaker.gender && <span>{genderLabel[speaker.gender] ?? speaker.gender}</span>}
             <span className="inline-flex items-center gap-1 font-semibold text-secondary-600 dark:text-secondary-400">
               <span className="w-1 h-1 rounded-full bg-secondary-500" />
-              {reliabilityPct}% fiable
+              {reliabilityPct === null ? 'Aucune prise jugée' : `${reliabilityPct}% fiable`}
             </span>
             <span className="text-sand-400 tabular-nums">{validatedDisplay} validés</span>
           </div>

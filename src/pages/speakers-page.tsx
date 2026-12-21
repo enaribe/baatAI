@@ -8,6 +8,7 @@ import {
 import { useSpeakers, type SpeakerListItem } from '../hooks/use-speakers'
 import { LANGUAGES } from '../lib/languages'
 import { StaticWaveform } from '../components/ui/static-waveform'
+import { formatReliability } from '../lib/speaker-stats'
 import { SpeakerSamplePlayer } from '../components/speaker-sample-player'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -331,7 +332,7 @@ function SpeakerCard({
     .slice(0, 3)
     .join(', ')
 
-  const reliability = Math.round(speaker.reliability_score * 100)
+  const reliability = formatReliability(speaker.reliability_score)
 
   return (
     <Link
@@ -472,7 +473,7 @@ function SpeakerCard({
           <StatCompact value={String(speaker.total_validated)} label="validés" />
           <span className="w-px h-3 bg-[rgba(255,255,255,0.08)]" />
           <StatCompact
-            value={`${reliability}%`}
+            value={reliability}
             label="fiabilité"
             icon={<Star className="w-2.5 h-2.5 text-[#fbbf24]" strokeWidth={2} />}
           />
@@ -513,7 +514,7 @@ function SpeakerRow({
   const initials = (speaker.full_name ?? '?')
     .split(' ').slice(0, 2).map((n) => n[0] ?? '').join('').toUpperCase() || '?'
 
-  const reliability = Math.round(speaker.reliability_score * 100)
+  const reliability = formatReliability(speaker.reliability_score)
 
   return (
     <Link
@@ -545,7 +546,7 @@ function SpeakerRow({
       </span>
       <span className="inline-flex items-center gap-1 text-[11px] text-[#d0d6e0] tabular-nums" style={mono}>
         <Star className="w-3 h-3 text-[#fbbf24]" strokeWidth={2} />
-        {reliability}%
+        {reliability}
       </span>
       {speaker.is_certified && (
         <ShieldCheck className="w-3.5 h-3.5 text-[#10b981] shrink-0" strokeWidth={2} />

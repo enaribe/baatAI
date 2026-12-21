@@ -37,7 +37,8 @@ export function SpeakerDashboardPage() {
 
   const balance = useCountUp(profile?.wallet_balance_fcfa ?? 0)
   const totalValidated = useCountUp(profile?.total_validated ?? 0)
-  const reliabilityPct = useCountUp(Math.round((profile?.reliability_score ?? 1) * 100))
+  const reliability = profile?.reliability_score ?? null
+  const reliabilityPct = useCountUp(Math.round((reliability ?? 0) * 100))
 
   // Projets payés hors plateforme (ex. BAAT) : le locuteur suit ses heures,
   // pas un solde à 0 FCFA (cf. speaker-layout).
@@ -103,7 +104,7 @@ export function SpeakerDashboardPage() {
           <StatSep />
           <StatInline
             label="fiabilité"
-            value={`${reliabilityPct}%`}
+            value={reliability === null ? '—' : `${reliabilityPct}%`}
             icon={<Star className="w-3 h-3" strokeWidth={2} />}
           />
         </div>

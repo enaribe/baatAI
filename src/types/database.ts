@@ -58,7 +58,8 @@ export interface SpeakerProfile {
   country: string
   languages: string[]
   dialects: Record<string, string[]>
-  reliability_score: number
+  /** Part des prises jugées qui sont valides ; null sans prise jugée (073). */
+  reliability_score: number | null
   total_recordings: number
   total_validated: number
   total_duration_seconds: number

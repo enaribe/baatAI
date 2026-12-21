@@ -7,7 +7,7 @@ export interface TeamMember {
   avatar_url: string | null
   city: string | null
   is_certified: boolean
-  reliability_score: number
+  reliability_score: number | null
   session_id: string
   session_status: string
   total_recorded: number
@@ -63,7 +63,7 @@ export function useProjectTeam(projectId: string | undefined): UseProjectTeamRes
             avatar_url: string | null
             city: string | null
             is_certified: boolean
-            reliability_score: number
+            reliability_score: number | null
           } | null
         }[] | null
         error: { message: string } | null
@@ -120,7 +120,7 @@ export function useProjectTeam(projectId: string | undefined): UseProjectTeamRes
       avatar_url: s.speaker?.avatar_url ?? null,
       city: s.speaker?.city ?? null,
       is_certified: s.speaker?.is_certified ?? false,
-      reliability_score: s.speaker?.reliability_score ?? 0,
+      reliability_score: s.speaker?.reliability_score ?? null,
       session_id: s.id,
       session_status: s.status,
       total_recorded: s.total_recorded,

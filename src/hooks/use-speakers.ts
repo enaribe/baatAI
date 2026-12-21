@@ -9,7 +9,7 @@ export interface SpeakerListItem {
   gender: string | null
   languages: string[]
   dialects: Record<string, string[]>
-  reliability_score: number
+  reliability_score: number | null
   is_certified: boolean
   total_recordings: number
   total_validated: number
@@ -91,7 +91,8 @@ export function useSpeakers(filters: SpeakersFilters) {
 
 export interface SpeakerDetail extends SpeakerListItem {
   country: string
-  date_of_birth: string | null
+  /** Tranche d'âge (« 25-34 ans ») : la date de naissance reste privée. */
+  age_range: string | null
   bio: string | null
   total_duration_seconds: number
   shared_projects_count: number

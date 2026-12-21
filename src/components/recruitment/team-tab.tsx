@@ -1,4 +1,5 @@
 import { Loader2, Users, MapPin, ShieldCheck, Mic, CheckCircle2 } from 'lucide-react'
+import { formatReliability } from '../../lib/speaker-stats'
 import { useProjectTeam, type TeamMember } from '../../hooks/use-project-team'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -54,7 +55,7 @@ function RosterCard({ member, totalPhrases, rank }: RosterCardProps) {
                 {member.city}
               </span>
             )}
-            <span>Fiabilité {Math.round(member.reliability_score * 100)} %</span>
+            <span>Fiabilité {formatReliability(member.reliability_score)}</span>
           </div>
         </div>
 

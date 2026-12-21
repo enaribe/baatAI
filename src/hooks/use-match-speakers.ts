@@ -9,7 +9,7 @@ export interface MatchedSpeaker {
   gender: string | null
   languages: string[]
   dialects: Record<string, string[]>
-  reliability_score: number
+  reliability_score: number | null
   is_certified: boolean
   total_validated: number
   match_score: number

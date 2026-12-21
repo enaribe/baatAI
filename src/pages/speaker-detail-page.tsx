@@ -10,6 +10,7 @@ import { useToast } from '../hooks/use-toast'
 import { supabase } from '../lib/supabase'
 import { LANGUAGES } from '../lib/languages'
 import { StaticWaveform } from '../components/ui/static-waveform'
+import { formatReliability } from '../lib/speaker-stats'
 import { SpeakerSamplePlayer } from '../components/speaker-sample-player'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -53,10 +54,7 @@ export function SpeakerDetailPage() {
 
   const fullName = speaker.full_name ?? 'Locuteur'
   const initials = fullName.split(' ').slice(0, 2).map((n) => n[0] ?? '').join('').toUpperCase() || '?'
-  const reliability = Math.round(speaker.reliability_score * 100)
-  const age = speaker.date_of_birth
-    ? Math.floor((Date.now() - new Date(speaker.date_of_birth).getTime()) / (1000 * 60 * 60 * 24 * 365.25))
-    : null
+  const reliability = formatReliability(speaker.reliability_score)
   const genderLabel = speaker.gender === 'male' ? 'Homme'
     : speaker.gender === 'female' ? 'Femme'
     : speaker.gender === 'other' ? 'Autre' : '—'
@@ -195,10 +193,10 @@ export function SpeakerDetailPage() {
                 )}
                 {speaker.city && <span className="text-[var(--t-fg-5)]">·</span>}
                 <span>{genderLabel}</span>
-                {age != null && (
+                {speaker.age_range && (
                   <>
                     <span className="text-[var(--t-fg-5)]">·</span>
-                    <span style={mono}>{age} ans</span>
+                    <span style={mono}>{speaker.age_range}</span>
                   </>
                 )}
               </div>
@@ -246,11 +244,11 @@ export function SpeakerDetailPage() {
               />
               <StatCard
                 label="Fiabilité"
-                value={`${reliability}%`}
+                value={reliability}
                 icon={<Star className="w-3 h-3 text-[#fbbf24]" strokeWidth={2} />}
               />
               <StatCard
-                label="Minutes audio"
+                label="Minutes validées"
                 value={String(Math.round(speaker.total_duration_seconds / 60))}
               />
             </div>

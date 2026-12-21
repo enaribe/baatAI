@@ -7,6 +7,7 @@ import { useMatchSpeakers, type MatchedSpeaker } from '../../hooks/use-match-spe
 import { useToast } from '../../hooks/use-toast'
 import { supabase } from '../../lib/supabase'
 import { LANGUAGES } from '../../lib/languages'
+import { formatReliability } from '../../lib/speaker-stats'
 import { SpeakerSamplePlayer } from '../speaker-sample-player'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -416,7 +417,7 @@ function SpeakerRow({
   const isAccepted = speaker.invitation_status === 'accepted'
   const isDisabled = isPending || isAccepted
 
-  const reliability = Math.round(speaker.reliability_score * 100)
+  const reliability = formatReliability(speaker.reliability_score)
 
   return (
     <button
@@ -507,7 +508,7 @@ function SpeakerRow({
           style={{ ...sans, fontWeight: 510, color: 'var(--t-fg-2)' }}
         >
           <Star className="w-2.5 h-2.5 text-[#fbbf24]" strokeWidth={2} />
-          {reliability}%
+          {reliability}
         </span>
         {isPending && (
           <span className="text-[10px] text-[#fbbf24]" style={{ ...sans, fontWeight: 510 }}>

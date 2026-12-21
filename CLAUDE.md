@@ -127,6 +127,8 @@ supabase/
 ### Comptes locuteurs
 **speaker_profiles** : id (FK profiles), phone, avatar_url, bio, date_of_birth, gender, city, country (défaut 'SN'), languages (TEXT[]), dialects (JSONB), reliability_score, total_recordings, total_validated, total_duration_seconds, is_certified, certified_at/by, **wallet_balance_fcfa, total_earned_fcfa, total_withdrawn_fcfa**, sample_storage_path / sample_duration_seconds / sample_recorded_at (échantillon vocal, migration 034).
 
+> **Statistiques locuteur (073).** `total_recordings`, `total_validated`, `total_duration_seconds` (durée des prises valides) et `reliability_score` (valides / prises jugées, **NULL** sans prise jugée, affiché « — » via `formatReliability`) sont tenus à jour par trigger sur `recordings` (`_refresh_speaker_stats`). Ne jamais les écrire ailleurs. Un client ne voit jamais la date de naissance : `get_speaker_detail` renvoie une tranche d'âge (`age_range`).
+
 **project_invitations** : id, project_id, speaker_id, invited_by, message, status (pending/accepted/declined/cancelled/expired), responded_at, expires_at (+14j).
 
 **peer_validations** : id, recording_id, validator_id, vote (bool), confidence (certain/unsure), notes. Un enregistrement est validé par consensus entre locuteurs.
