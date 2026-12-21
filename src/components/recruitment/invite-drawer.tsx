@@ -1,13 +1,13 @@
 import { useState, useMemo, useEffect } from 'react'
 import {
-  X, Search, Heart, Loader2, ShieldCheck, Star, MapPin, Check,
+  X, Search, Heart, Loader2, ShieldCheck, MapPin, Check,
   UserPlus, Send, AlertTriangle,
 } from 'lucide-react'
 import { useMatchSpeakers, type MatchedSpeaker } from '../../hooks/use-match-speakers'
 import { useToast } from '../../hooks/use-toast'
 import { supabase } from '../../lib/supabase'
 import { LANGUAGES } from '../../lib/languages'
-import { formatReliability } from '../../lib/speaker-stats'
+import { matchReasons } from '../../lib/match-reasons'
 import { SpeakerSamplePlayer } from '../speaker-sample-player'
 
 const sans = { fontFamily: 'var(--font-body)', fontFeatureSettings: "'cv01','ss03'" }
@@ -417,7 +417,7 @@ function SpeakerRow({
   const isAccepted = speaker.invitation_status === 'accepted'
   const isDisabled = isPending || isAccepted
 
-  const reliability = formatReliability(speaker.reliability_score)
+  const reasons = matchReasons(speaker)
 
   return (
     <button
@@ -490,6 +490,9 @@ function SpeakerRow({
             {speaker.languages.slice(0, 2).map((c) => LANGUAGES[c]?.label ?? c).join(', ')}
           </span>
         </div>
+        <p className="text-[11px] text-[#8a8f98] mt-0.5 truncate" style={sans} title={reasons.join(' · ')}>
+          {reasons.join(' · ')}
+        </p>
       </div>
 
       {/* Sample player inline */}
@@ -504,11 +507,12 @@ function SpeakerRow({
       {/* Match score */}
       <div className="flex flex-col items-end gap-0.5 shrink-0">
         <span
-          className="inline-flex items-center gap-1 text-[11px] tabular-nums"
-          style={{ ...sans, fontWeight: 510, color: 'var(--t-fg-2)' }}
+          className="text-[12px] tabular-nums"
+          style={{ ...mono, color: 'var(--t-fg-2)' }}
+          title="Compatibilité avec le projet, sur 100"
+          aria-label={`Compatibilité ${speaker.match_score} sur 100`}
         >
-          <Star className="w-2.5 h-2.5 text-[#fbbf24]" strokeWidth={2} />
-          {reliability}
+          {speaker.match_score}
         </span>
         {isPending && (
           <span className="text-[10px] text-[#fbbf24]" style={{ ...sans, fontWeight: 510 }}>
@@ -546,7 +550,7 @@ function SpeakerRow({
 function EmptyState({ tab }: { tab: TabKey }) {
   const text = tab === 'favorites'
     ? 'Aucun favori ne correspond à ce projet.'
-    : 'Aucun locuteur ne correspond aux critères de ce projet.'
+    : 'Aucun locuteur disponible ne parle la langue de ce projet, ou ne correspond au genre demandé.'
 
   return (
     <div className="flex flex-col items-center justify-center py-12 px-8 text-center">

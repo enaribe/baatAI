@@ -129,6 +129,8 @@ supabase/
 
 > **Statistiques locuteur (073).** `total_recordings`, `total_validated`, `total_duration_seconds` (durée des prises valides) et `reliability_score` (valides / prises jugées, **NULL** sans prise jugée, affiché « — » via `formatReliability`) sont tenus à jour par trigger sur `recordings` (`_refresh_speaker_stats`). Ne jamais les écrire ailleurs. Un client ne voit jamais la date de naissance : `get_speaker_detail` renvoie une tranche d'âge (`age_range`).
 
+> **Suggestions de locuteurs (074).** `match_speakers_for_project` écarte les locuteurs qui ne parlent aucune langue du projet (`required_languages`, à défaut `target_language`) ou n'ont pas le genre exigé — même règle que `get_available_projects` côté locuteur. Score sur 100 : langues 20, dialecte 15, prises acceptées 25 (lissé), DNSMOS 20, échantillon 10, activité 10 ; le détail est renvoyé et affiché par `lib/match-reasons.ts`.
+
 **project_invitations** : id, project_id, speaker_id, invited_by, message, status (pending/accepted/declined/cancelled/expired), responded_at, expires_at (+14j).
 
 **peer_validations** : id, recording_id, validator_id, vote (bool), confidence (certain/unsure), notes. Un enregistrement est validé par consensus entre locuteurs.

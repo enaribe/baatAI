@@ -17,6 +17,13 @@ export interface MatchedSpeaker {
   has_active_session: boolean
   sample_storage_path: string | null
   sample_duration_seconds: number | null
+  /** Détail du score (074) : voir lib/match-reasons. */
+  speaks_all_languages: boolean
+  dialect_match: boolean | null
+  judged_count: number
+  accepted_count: number
+  avg_mos: number | null
+  recently_active: boolean
 }
 
 export interface MatchFilters {
