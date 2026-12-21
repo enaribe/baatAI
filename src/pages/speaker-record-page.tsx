@@ -1047,7 +1047,8 @@ export function SpeakerRecordPage() {
       </div>
 
       {/* Zone centrale : phrase + statut */}
-      <div className="flex-1 flex flex-col items-center justify-center px-6 relative min-h-0">
+      {/* justify-center-safe + overflow : un passage long défile au lieu de déborder sur les boutons. */}
+      <div className="flex-1 flex flex-col items-center justify-center-safe px-6 py-4 relative min-h-0 overflow-y-auto">
         {/* Status pill */}
         <div className="mb-6">
           {isCurrentRejected ? (
@@ -1159,13 +1160,11 @@ export function SpeakerRecordPage() {
 
         {/* Phrase */}
         <p
-          className="max-w-[760px] text-center text-[var(--t-fg)] leading-[1.2]"
-          style={{
-            ...sans,
-            fontSize: 'clamp(28px, 5vw, 42px)',
-            fontWeight: 510,
-            letterSpacing: '-0.5px',
-          }}
+          className={[
+            'max-w-[760px] text-[var(--t-fg)] whitespace-pre-line',
+            isPassage(currentPhrase?.content) ? 'text-left leading-[1.4]' : 'text-center leading-[1.2]',
+          ].join(' ')}
+          style={{ ...sans, ...phraseTextStyle(currentPhrase?.content), fontWeight: 510 }}
         >
           {currentPhrase?.content ?? '…'}
         </p>
@@ -1417,4 +1416,26 @@ export function SpeakerRecordPage() {
       </div>
     </div>
   )
+}
+
+/* ---------- Taille du texte à lire ---------- */
+
+/** Au-delà, c'est un passage (plusieurs phrases) : aligné à gauche, plus serré. */
+const PASSAGE_MIN_CHARS = 160
+
+function isPassage(content: string | undefined): boolean {
+  return (content?.length ?? 0) > PASSAGE_MIN_CHARS
+}
+
+/**
+ * Une phrase courte reste en grand ; un passage de 2 à 4 phrases descend
+ * jusqu'à 24 px (minimum lisible sur un Galaxy A14) pour tenir sans défiler
+ * dans la plupart des cas.
+ */
+function phraseTextStyle(content: string | undefined): { fontSize: string; letterSpacing: string } {
+  const length = content?.length ?? 0
+  if (length <= 120) return { fontSize: 'clamp(28px, 5vw, 42px)', letterSpacing: '-0.5px' }
+  if (length <= PASSAGE_MIN_CHARS) return { fontSize: 'clamp(26px, 4vw, 36px)', letterSpacing: '-0.4px' }
+  if (length <= 260) return { fontSize: 'clamp(24px, 3.2vw, 30px)', letterSpacing: '-0.2px' }
+  return { fontSize: 'clamp(24px, 2.6vw, 28px)', letterSpacing: '-0.1px' }
 }
