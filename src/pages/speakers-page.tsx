@@ -8,7 +8,6 @@ import {
 import { useSpeakers, type SpeakerListItem } from '../hooks/use-speakers'
 import { useToast } from '../hooks/use-toast'
 import { LANGUAGES } from '../lib/languages'
-import { StaticWaveform } from '../components/ui/static-waveform'
 import { formatReliability } from '../lib/speaker-stats'
 import { SpeakerSamplePlayer } from '../components/speaker-sample-player'
 
@@ -338,202 +337,160 @@ function ViewToggle({ mode, onChange }: { mode: ViewMode; onChange: (v: ViewMode
 
 /* ---------- SpeakerCard (grille) ---------- */
 
-function SpeakerCard({
-  speaker, onToggleFavorite,
-}: {
+const GENDER_LABEL: Record<string, string> = { male: 'Homme', female: 'Femme', other: 'Autre' }
+
+/**
+ * Fiche d'une personne, pas d'un projet : visage et nom d'abord, puis ce
+ * qu'un client regarde pour choisir une voix (langues et dialectes, prises
+ * acceptées, fiabilité) et l'échantillon à écouter.
+ */
+interface SpeakerItemProps {
   speaker: SpeakerListItem
   onToggleFavorite: () => void
-}) {
-  const initials = (speaker.full_name ?? '?')
-    .split(' ').slice(0, 2).map((n) => n[0] ?? '').join('').toUpperCase() || '?'
+}
 
-  const languagesDisplay = speaker.languages
-    .map((code) => LANGUAGES[code]?.label ?? code)
-    .slice(0, 3)
-    .join(', ')
-
+function SpeakerCard({ speaker, onToggleFavorite }: SpeakerItemProps) {
   const reliability = formatReliability(speaker.reliability_score)
+  const meta = [speaker.city, speaker.gender ? GENDER_LABEL[speaker.gender] : null].filter(Boolean).join(' · ')
 
   return (
     <Link
-      data-theme="dark"
       to={`/speakers/${speaker.speaker_id}`}
-      className="group relative flex flex-col rounded-[10px] overflow-hidden transition-all"
-      style={{
-        background: '#0f1011',
-        border: '1px solid rgba(255,255,255,0.08)',
-        color: '#f7f8f8',
-      }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.background = '#141516'
-        e.currentTarget.style.borderColor = 'rgba(255,255,255,0.14)'
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.background = '#0f1011'
-        e.currentTarget.style.borderColor = 'rgba(255,255,255,0.08)'
-      }}
+      className="group flex flex-col rounded-[10px] p-4 bg-[rgba(255,255,255,0.02)] border border-[rgba(255,255,255,0.08)] hover:bg-[rgba(255,255,255,0.04)] hover:border-[rgba(255,255,255,0.12)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7170ff]"
     >
-      {/* Preview */}
-      <div
-        className="relative aspect-[5/2] overflow-hidden"
-        style={{
-          background:
-            'linear-gradient(180deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0) 100%)',
-          borderBottom: '1px solid rgba(255,255,255,0.06)',
-        }}
-      >
-        <StaticWaveform seed={speaker.speaker_id} />
-
-        {/* Avatar en haut-gauche */}
-        <div
-          className="absolute top-2.5 left-2.5 w-8 h-8 rounded-full flex items-center justify-center text-[11px]"
-          style={{
-            background: '#3e3e44',
-            color: '#f7f8f8',
-            border: '1px solid rgba(255,255,255,0.08)',
-            backdropFilter: 'blur(8px)',
-            ...sans,
-            fontWeight: 590,
-          }}
-        >
-          {speaker.avatar_url
-            ? <img src={speaker.avatar_url} alt="" className="w-full h-full rounded-full object-cover" />
-            : initials}
-        </div>
-
-        {/* Badges haut-droite (certifié + sample + favori) */}
-        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
-          {speaker.is_certified && (
-            <span
-              className="inline-flex items-center gap-1 px-1.5 h-[20px] rounded-full text-[10px]"
-              style={{
-                ...sans,
-                fontWeight: 510,
-                color: '#10b981',
-                background: 'rgba(8,9,10,0.7)',
-                border: '1px solid rgba(16,185,129,0.35)',
-                backdropFilter: 'blur(8px)',
-              }}
+      {/* Identité */}
+      <div className="flex items-start gap-3">
+        <SpeakerAvatar speaker={speaker} size="lg" />
+        <div className="flex-1 min-w-0 pt-0.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <p
+              className="text-[14px] text-[#f7f8f8] truncate"
+              style={{ ...sans, fontWeight: 590, letterSpacing: '-0.15px' }}
+              title={speaker.full_name ?? ''}
             >
-              <ShieldCheck className="w-2.5 h-2.5" strokeWidth={2} />
-              Certifié
-            </span>
-          )}
-          {speaker.sample_storage_path && (
-            <SpeakerSamplePlayer
-              storagePath={speaker.sample_storage_path}
-              durationSeconds={speaker.sample_duration_seconds}
-              variant="inline"
-            />
-          )}
-          <button
-            onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggleFavorite() }}
-            className="w-[22px] h-[22px] flex items-center justify-center rounded-full transition-colors"
-            style={{
-              background: 'rgba(8,9,10,0.7)',
-              border: `1px solid ${speaker.is_favorite ? 'rgba(239,68,68,0.4)' : 'rgba(255,255,255,0.08)'}`,
-              backdropFilter: 'blur(8px)',
-            }}
-            title={speaker.is_favorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
-            aria-label="Favori"
-          >
-            <Heart
-              className="w-3 h-3"
-              strokeWidth={1.75}
-              style={{
-                color: speaker.is_favorite ? '#ef4444' : '#8a8f98',
-                fill: speaker.is_favorite ? '#ef4444' : 'none',
-              }}
-            />
-          </button>
-        </div>
-      </div>
-
-      {/* Contenu */}
-      <div className="flex flex-col gap-2 p-3.5">
-        <div className="flex items-start gap-2 min-w-0">
-          <p
-            className="text-[13px] text-[#f7f8f8] truncate flex-1 group-hover:text-white transition-colors"
-            style={{ ...sans, fontWeight: 510, letterSpacing: '-0.1px' }}
-            title={speaker.full_name ?? ''}
-          >
-            {speaker.full_name ?? '—'}
-          </p>
-        </div>
-
-        {/* Méta ville + genre */}
-        {(speaker.city || speaker.gender) && (
-          <div className="flex items-center gap-1.5 text-[11px] text-[#8a8f98]" style={sans}>
-            {speaker.city && (
-              <span className="inline-flex items-center gap-1">
-                <MapPin className="w-2.5 h-2.5" strokeWidth={1.75} />
-                {speaker.city}
-              </span>
-            )}
-            {speaker.city && speaker.gender && <span className="text-[#3e3e44]">·</span>}
-            {speaker.gender && (
-              <span>
-                {speaker.gender === 'male' ? 'Homme'
-                  : speaker.gender === 'female' ? 'Femme'
-                  : speaker.gender === 'other' ? 'Autre' : '—'}
-              </span>
+              {speaker.full_name ?? '—'}
+            </p>
+            {speaker.is_certified && (
+              <ShieldCheck className="w-3.5 h-3.5 text-[#10b981] shrink-0" strokeWidth={2} aria-label="Certifié" />
             )}
           </div>
-        )}
+          <p className="mt-0.5 flex items-center gap-1 text-[12px] text-[#8a8f98] truncate" style={sans}>
+            {speaker.city && <MapPin className="w-3 h-3 shrink-0" strokeWidth={1.75} />}
+            {meta || 'Lieu non renseigné'}
+          </p>
+        </div>
+        <FavoriteButton active={speaker.is_favorite} onToggle={onToggleFavorite} />
+      </div>
 
-        {/* Langues */}
-        {languagesDisplay && (
-          <p className="text-[11px] text-[#d0d6e0] truncate" style={sans}>
-            {languagesDisplay}
+      {/* Langues et dialectes */}
+      <div className="mt-3.5 flex flex-wrap gap-1.5 min-h-[22px]">
+        {speaker.languages.slice(0, 3).map((code) => {
+          const dialects = speaker.dialects?.[code] ?? []
+          return (
+            <span
+              key={code}
+              className="inline-flex items-center gap-1 h-[22px] px-2 rounded-full text-[11px] text-[#d0d6e0] border border-[#23252a] max-w-full"
+              style={{ ...sans, fontWeight: 510 }}
+              title={dialects.length > 0 ? dialects.join(', ') : undefined}
+            >
+              {LANGUAGES[code]?.label ?? code}
+              {dialects.length > 0 && (
+                <span className="text-[#8a8f98] truncate" style={{ fontWeight: 400 }}>
+                  · {dialects.slice(0, 2).join(', ')}{dialects.length > 2 ? '…' : ''}
+                </span>
+              )}
+            </span>
+          )
+        })}
+      </div>
+
+      {/* Chiffres */}
+      <dl className="mt-3.5 grid grid-cols-3 border-y border-[rgba(255,255,255,0.05)] py-2.5">
+        <CardStat label="Acceptées" value={String(speaker.total_validated)} />
+        <CardStat label="Fiabilité" value={reliability} />
+        <CardStat label="Prises" value={String(speaker.total_recordings)} />
+      </dl>
+
+      {/* Voix */}
+      <div className="mt-3">
+        {speaker.sample_storage_path ? (
+          <SpeakerSamplePlayer
+            storagePath={speaker.sample_storage_path}
+            durationSeconds={speaker.sample_duration_seconds}
+            variant="compact"
+          />
+        ) : (
+          <p className="h-[44px] flex items-center text-[11px] text-[#62666d]" style={sans}>
+            Pas encore d'échantillon de voix
           </p>
         )}
-
-        {/* Stats */}
-        <div className="flex items-center gap-3 pt-1 border-t border-[rgba(255,255,255,0.05)]">
-          <StatCompact value={String(speaker.total_validated)} label="validés" />
-          <span className="w-px h-3 bg-[rgba(255,255,255,0.08)]" />
-          <StatCompact
-            value={reliability}
-            label="fiabilité"
-            icon={<Star className="w-2.5 h-2.5 text-[#fbbf24]" strokeWidth={2} />}
-          />
-        </div>
       </div>
     </Link>
   )
 }
 
-function StatCompact({
-  value, label, icon,
-}: {
-  value: string
+interface CardStatProps {
   label: string
-  icon?: React.ReactNode
-}) {
+  value: string
+}
+
+function CardStat({ label, value }: CardStatProps) {
   return (
-    <div className="flex items-baseline gap-1">
-      {icon && <span className="self-center">{icon}</span>}
-      <span className="text-[12px] text-[#f7f8f8] tabular-nums" style={{ ...sans, fontWeight: 590 }}>
-        {value}
-      </span>
-      <span className="text-[10px] text-[#62666d]" style={sans}>
-        {label}
-      </span>
+    <div className="min-w-0">
+      <dt className="text-[10px] uppercase tracking-[0.06em] text-[#62666d]" style={mono}>{label}</dt>
+      <dd className="mt-0.5 text-[15px] text-[#f7f8f8] tabular-nums" style={{ ...sans, fontWeight: 590 }}>{value}</dd>
     </div>
+  )
+}
+
+interface SpeakerAvatarProps {
+  speaker: SpeakerListItem
+  size: 'lg' | 'sm'
+}
+
+function SpeakerAvatar({ speaker, size }: SpeakerAvatarProps) {
+  const initials = (speaker.full_name ?? '?')
+    .split(' ').slice(0, 2).map((n) => n[0] ?? '').join('').toUpperCase() || '?'
+  const box = size === 'lg' ? 'w-11 h-11 text-[14px]' : 'w-7 h-7 text-[10px]'
+  return (
+    <div
+      className={`${box} rounded-full flex items-center justify-center shrink-0 overflow-hidden bg-[rgba(255,255,255,0.06)] border border-[rgba(255,255,255,0.08)] text-[#d0d6e0]`}
+      style={{ ...sans, fontWeight: 590 }}
+    >
+      {speaker.avatar_url
+        ? <img src={speaker.avatar_url} alt="" className="w-full h-full object-cover" />
+        : initials}
+    </div>
+  )
+}
+
+interface FavoriteButtonProps {
+  active: boolean
+  onToggle: () => void
+}
+
+function FavoriteButton({ active, onToggle }: FavoriteButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggle() }}
+      className="w-7 h-7 -mr-1 -mt-0.5 flex items-center justify-center rounded-md shrink-0 hover:bg-[rgba(255,255,255,0.05)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7170ff]"
+      aria-label={active ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+      aria-pressed={active}
+      title={active ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+    >
+      <Heart
+        className="w-3.5 h-3.5"
+        strokeWidth={1.75}
+        style={{ color: active ? '#ef4444' : '#62666d', fill: active ? '#ef4444' : 'none' }}
+      />
+    </button>
   )
 }
 
 /* ---------- SpeakerRow (liste) ---------- */
 
-function SpeakerRow({
-  speaker, onToggleFavorite,
-}: {
-  speaker: SpeakerListItem
-  onToggleFavorite: () => void
-}) {
-  const initials = (speaker.full_name ?? '?')
-    .split(' ').slice(0, 2).map((n) => n[0] ?? '').join('').toUpperCase() || '?'
-
+function SpeakerRow({ speaker, onToggleFavorite }: SpeakerItemProps) {
   const reliability = formatReliability(speaker.reliability_score)
 
   return (
@@ -541,14 +498,7 @@ function SpeakerRow({
       to={`/speakers/${speaker.speaker_id}`}
       className="group flex items-center gap-3 h-[48px] px-5 lg:px-8 border-b border-[rgba(255,255,255,0.04)] hover:bg-[rgba(255,255,255,0.025)] transition-colors"
     >
-      <div
-        className="w-7 h-7 rounded-full flex items-center justify-center text-[10px] shrink-0"
-        style={{ background: 'var(--t-fg-5)', color: 'var(--t-fg)', ...sans, fontWeight: 590 }}
-      >
-        {speaker.avatar_url
-          ? <img src={speaker.avatar_url} alt="" className="w-full h-full rounded-full object-cover" />
-          : initials}
-      </div>
+      <SpeakerAvatar speaker={speaker} size="sm" />
       <span
         className="flex-1 min-w-0 truncate text-[13px] text-[#f7f8f8]"
         style={{ ...sans, fontWeight: 510 }}
@@ -578,21 +528,7 @@ function SpeakerRow({
           variant="inline"
         />
       )}
-      <button
-        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggleFavorite() }}
-        className="w-[26px] h-[26px] flex items-center justify-center rounded-md transition-colors"
-        aria-label="Favori"
-        title={speaker.is_favorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
-      >
-        <Heart
-          className="w-3.5 h-3.5"
-          strokeWidth={1.75}
-          style={{
-            color: speaker.is_favorite ? 'var(--t-danger)' : '#62666d',
-            fill: speaker.is_favorite ? 'var(--t-danger)' : 'none',
-          }}
-        />
-      </button>
+      <FavoriteButton active={speaker.is_favorite} onToggle={onToggleFavorite} />
       <ChevronRight className="w-3.5 h-3.5 text-[#62666d] group-hover:text-[#f7f8f8] group-hover:translate-x-0.5 transition-all" strokeWidth={1.75} />
     </Link>
   )
